@@ -5,7 +5,7 @@
   "private": true,
   "description": "A tactical trail race against a GPX recording, with an offline race dashboard.",
   "scripts": {
-    "test": "node tests/node-runner.mjs && node tests/synthetic.test.mjs && node --test tests/chase.test.mjs tests/chase-replay.test.mjs",
+    "test": "node tests/node-runner.mjs && node tests/synthetic.test.mjs && node --test tests/chase.test.mjs tests/chase-replay.test.mjs tests/trail-coach.test.mjs",
     "test:browser": "node tests/chase-browser.mjs",
     "balance": "node tests/chase-balance.mjs"
   }

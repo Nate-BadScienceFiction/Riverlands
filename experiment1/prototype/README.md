@@ -32,6 +32,8 @@ npx http-server -p 8765
 
 ## Game controls
 
+**Coach** gives text tips as you choose moves. On later runs, the coach compares your time at loop boundaries with your best saved run. Tap the portrait to turn tips on or off. The preference stays in this browser, independent of game saves and sound.
+
 Use the buttons or choose a pace with **A / S / D**, a card with **1–4**, and a kick with **K**. **Space** commits the leg. The map button opens all 24 splits. Tap a forecast to check its arithmetic or the pack to see gear and cards still to draw. The game follows the browser's reduced-motion setting and starts with sound off.
 
 The last game, personal best and daily best are stored as seeds and decisions under `riverlands:ghost:v1` in local storage. The browser reconstructs the game on reload. Existing Re-Run saves use a different key. If storage is unavailable the current game remains playable in memory.

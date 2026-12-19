@@ -44,6 +44,27 @@ try {
   assert.ok(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
   await click(page, 'daily');
   await legNumber(page, 1);
+  const coach = page.locator('.t-coach');
+  await coach.waitFor();
+  assert.match(await coach.innerText(), /You got this!/);
+  assert.match(await coach.innerText(), /pace|card|energy|spark|climb|surge|kick/i);
+  const courseHint = await page.locator('.t-hint').innerText();
+  assert.ok(courseHint.trim());
+  await click(page, 'coach');
+  await coach.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.t-hint').innerText(), courseHint);
+  await page.reload();
+  await click(page, 'play');
+  await legNumber(page, 1);
+  assert.equal(await coach.isVisible(), false);
+  assert.equal(await page.locator('.t-hint').innerText(), courseHint);
+  await click(page, 'coach');
+  await coach.waitFor();
+  await page.reload();
+  await click(page, 'play');
+  await legNumber(page, 1);
+  await coach.waitFor();
+  assert.match(await coach.innerText(), /You got this!/);
   await click(page, 'pack');
   const firstPack = await page.locator('#race-dialog .t-dialog-body').innerText();
   await click(page, 'close');
@@ -77,6 +98,11 @@ try {
       await legNumber(page, n + 1);
     }
 
+    if (n === 1) {
+      await coach.waitFor();
+      assert.doesNotMatch(await coach.innerText(), /You got this!/);
+    }
+
     if (n === 6) {
       const before = await page.locator('.t-clocks').innerText();
       const wager = await page.locator('.t-bet-line').innerText();
@@ -85,6 +111,8 @@ try {
       assert.match(await button(page, 'play').innerText(), /Resume.*leg 7/i);
       await click(page, 'play');
       await legNumber(page, 7);
+      // Coach can stay quiet when there's nothing useful to say.
+      assert.equal(await button(page, 'coach').getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.t-clocks').innerText(), before);
       assert.equal(await page.locator('.t-bet-line').innerText(), wager);
     }
@@ -123,6 +151,14 @@ try {
   await button(phone, 'daily').waitFor();
   await click(phone, 'daily');
   await legNumber(phone, 1);
+  const phoneCoach = phone.locator('.t-coach');
+  await phoneCoach.waitFor();
+  assert.match(await phoneCoach.innerText(), /You got this!/);
+  await click(phone, 'coach');
+  await phoneCoach.waitFor({ state: 'hidden' });
+  assert.ok(await phone.locator('.t-hint').isVisible());
+  await click(phone, 'coach');
+  await phoneCoach.waitFor();
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
   await click(phone, 'book');
   await phone.keyboard.press('Escape');
@@ -133,6 +169,8 @@ try {
   assert.ok(await button(phone, 'run').isEnabled());
   await phone.keyboard.press('Space');
   await legNumber(phone, 2);
+  await phoneCoach.waitFor();
+  assert.doesNotMatch(await phoneCoach.innerText(), /You got this!/);
   await phone.context().close();
   console.log('Phone viewport and leg interaction passed.');
 

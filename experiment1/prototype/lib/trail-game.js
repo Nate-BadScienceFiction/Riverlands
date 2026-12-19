@@ -6,6 +6,7 @@ import { createScene } from './scene.js';
 import { createTrailAudio } from './trail-audio.js';
 import { badge, icon } from './trail-icons.js';
 import { dailySeed, loadGame, saveGame } from './trail-save.js';
+import { coachEnabled, coachLine, setCoach } from './trail-coach.js';
 
 const pad = n => String(n).padStart(2, '0');
 const clock = s => [Math.floor(s/3600), Math.floor(s/60)%60, s%60].map(pad).join(':');
@@ -52,6 +53,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let sound = false, mode = 'home', busy = false, visible = false, stored = true;
   let run = saves.last, action, record = false;
+  let coaching = coachEnabled();
   const position = () => run?.history.length ?? 0;
   const pending = () => run && position() < total;
   const current = () => course.legs[position()];
@@ -191,7 +193,30 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     window.scrollTo(0,0);
   }
 
-  function choices() {
+  function sideline(hint = '', decision = null) {
+    const advice = coachLine(course,run,saves.best,decision);
+    return `<div class="t-sideline">
+      <button type="button" data-do="coach" aria-label="Coach tips" aria-pressed="${coaching}">
+        <svg viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="23" fill="#ffc557"/>
+          <path fill="#173739" d="M8 41q16-13 32 0a23 23 0 0 1-32 0"/>
+          <path fill="#f4ac75" d="M11 16h25v13l-7 10H19l-6-10Z"/>
+          <path fill="#fff4d9" d="M10 15h5v10l4 5 5-2 6 2 4-6v-8h4l-2 15-8 9h-8l-8-9Z"/>
+          <path fill="#173739" d="M11 19h26l-2 6-7 1-4-4-3 4-7-1Zm9 13h9l-3 2h-4Z"/>
+          <path fill="#cd4828" d="M10 17Q9 4 23 4q12 0 13 10l7 3Z"/>
+          <path fill="#fff4d9" d="m18 13 5-7 5 7Z"/>
+          <path fill="#173739" d="M10 15h29l5 3H10Z"/>
+        </svg>
+        <span>Coach <small>${coaching?'On':'Off'}</small></span>
+      </button>
+      <div>
+        ${advice ? `<p class="t-coach" ${coaching?'':'hidden'}>${advice}</p>` : ''}
+        ${hint ? `<p class="t-hint">${icon('flag')}${hint}</p>` : ''}
+      </div>
+    </div>`;
+  }
+
+  function choices(changed = false) {
     const row = content.querySelector('.t-board');
     const focus = row.contains(document.activeElement) ? document.activeElement.dataset.do : null;
     const l = current();
@@ -201,11 +226,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     const charge = run.sparks === FULL;
     const next = course.legs[position()+1];
     const bet = wager(run,legal ? forecast : null);
-    const hint = position() === 0 ? 'Summit bid matches this climb. Surge now or keep energy for the steeps.' :
-      bet?.hold && charge ? 'Hold three sparks at the end of the wager. A kick spends all three.' :
-      !next ? 'Last leg. Check the final gap before you commit.' :
-      charge && !action.kick ? 'Kick to save '+kickValue(l,run)+' min. A matching card will start a new charge.' :
-      action.kick ? 'Kick on · Save '+kickValue(l,run)+' min'+(run.gear.includes('battery')?' and gain 1 energy.':'.') :
+    const hint = !next ? 'End of recording · '+course.miles.toFixed(2)+' mi' :
       'Next up · ' + next.terrain + ' · ↑ ' + Math.round(next.climb) + ' ft' +
         (next.night ? ' · Night' : '') + (next.stopped>=180 ? ' · Stops '+short(next.stopped) : '');
     row.innerHTML = `<div class="t-table">
@@ -227,7 +248,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
             <b>Save ${item.minutes} min${item.energy ? ' &nbsp; +'+item.energy+icon('bolt') : ''}</b>
           </button>`;
         }).join('')}</div>
-        <p class="t-hint">${icon('flag')}${hint}</p>
+        ${sideline(hint, changed ? {...action, turn:forecast} : null)}
         ${bet ? `<div class="t-bet-line">${icon('flag')}<span>Wager · ${bet.goal}</span>
           <b>${legal?'→ ':''}${bet.minutes ? (bet.minutes>0?'Win 6m':'Lose 6m') :
             Math.min(bet.progress,bet.target)+'/'+bet.target+' · '+bet.left+' left'}</b></div>` : ''}
@@ -321,6 +342,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       <section class="t-wrap t-camp-pick">
         <h2>Take one for the trail</h2>
         <p>Keep its bonus for all ${total-position()} remaining legs. Your next leg is ${l.terrain.toLowerCase()}.</p>
+        ${sideline()}
         <label class="t-bet-option">
           <input type="checkbox" id="t-bet"><span><b>Wager 6 min · ${bet.goal}</b>
           <small>Optional for the next 4 legs. Save 6 min if you pull it off, lose 6 if you miss.</small></span>
@@ -344,6 +366,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       <section class="t-wrap t-results">
         <div class="t-kicker">Deal ${run.seed}${record?' · Personal best':''}</div>
         <h2>${prize(course,run)} · ${hits} matches · ${kicks} kicks</h2>
+        ${sideline()}
         <section class="t-gap-chart" aria-label="Cumulative gap by leg. Use arrow keys to inspect a split."></section>
         <div class="t-medals">
           ${[['Bronze','Beat 25:18:24',win],['Silver','Beat 24:31:00',run.seconds<(cut-course.start)/1000],['Gold','Break 24 hours',run.seconds<86400]]
@@ -375,6 +398,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   function help() {
     popup('How to beat the ghost', `
       <p>Get to the end of the recording in under <b>${clock(course.elapsed)}</b>. You have 24 legs, three loops and all the thinking time you want.</p>
+      <p>Tap Coach to turn the commentary on or off. The coach can compare loop splits with your personal best on this device.</p>
       <h3>1 · Set your pace</h3>
       <p>Your base time includes a game handicap. Beat the ghost by saving more than that difference. Hike to refill energy, Run at base pace or Surge to gain time. Hiking costs less time on climbs. A surge is cheaper on rolling ground and descents.</p>
       <h3>2 · Choose one card</h3>
@@ -450,6 +474,16 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     if (what === 'close') return;
     if (what === 'home') { home(); window.scrollTo(0,0); }
     if (what === 'about') onAbout();
+    if (what === 'coach') {
+      coaching = !coaching;
+      setCoach(coaching);
+      const button = content.querySelector('[data-do="coach"]');
+      button.setAttribute('aria-pressed',String(coaching));
+      button.querySelector('small').textContent = coaching ? 'On' : 'Off';
+      const tip = content.querySelector('.t-coach');
+      if (tip) tip.hidden = !coaching;
+      return;
+    }
     if (what === 'sound') {
       sound = audio.enable(!sound);
       header();
@@ -489,7 +523,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       if (what.startsWith('card')) action.slot = Number(what[4]);
       if (what==='kick' && run.sparks===FULL) action.kick = !action.kick;
       audio.play('select');
-      choices();
+      choices(true);
     }
   }
   // After inspecting a valid forecast, Space should commit the move. Firefox
