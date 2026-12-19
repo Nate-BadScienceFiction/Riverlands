@@ -1,10 +1,12 @@
 {
   "name": "riverlands-tribute-prototype",
-  "version": "0.1.0",
+  "version": "0.11.0",
   "type": "module",
   "private": true,
-  "description": "Static client-side web app: trail-running races as data, analysis, and one playable subgame.",
+  "description": "A tactical trail race against a GPX recording, with an offline race dashboard.",
   "scripts": {
-    "test": "node tests/node-runner.mjs"
+    "test": "node tests/node-runner.mjs && node tests/synthetic.test.mjs && node --test tests/chase.test.mjs tests/chase-replay.test.mjs",
+    "test:browser": "node tests/chase-browser.mjs",
+    "balance": "node tests/chase-balance.mjs"
   }
 }

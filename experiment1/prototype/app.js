@@ -1,6 +1,7 @@
 // Riverlands Tribute — app controller.
-// State, view routing, GPX loading, dashboard rendering, Re-Run subgame.
+// Shared GPX loading, routing, dashboard, Beat the Ghost and Re-Run.
 
+import { createChase } from './lib/trail-game.js';
 import { parseGpx, M_TO_MI, M_TO_FT } from './lib/gpx.js';
 import { computeMetrics } from './lib/metrics.js';
 import { computeCounterfactual } from './lib/rerun.js';
@@ -10,19 +11,16 @@ import { QUESTIONS, groupedQuestions, getQuestion } from './lib/faq.js';
 
 // ─────────── Version ───────────
 
-const APP_VERSION = '0.10';
+const APP_VERSION = '0.11';
+let chase;
 
 // ─────────── Race catalog ───────────
 
-const KNOWN_RACES = [
-  {
-    id: 'riverlands',
-    title: 'Riverlands · May 2–3, 2026',
-    sub: '74.6 mi · 25 h 18 m · 3 loops · Androscoggin Riverlands State Park, Turner ME',
-    file: 'data/Riverlands.gpx',
-    icon: '⛰'
-  }
-];
+const RIVERLANDS = {
+  id: 'riverlands',
+  title: 'Riverlands · May 2–3, 2026',
+  file: 'data/Riverlands.gpx'
+};
 
 // ─────────── State ───────────
 
@@ -34,59 +32,39 @@ const state = {
   map: null,
   mapLayers: [],
   timelineChart: null,
-  uploadedGpx: null    // {id, title, sub, gpxText}
+  cachedPoints: null
 };
 
 // ─────────── Init ───────────
 
-window.addEventListener('DOMContentLoaded', () => {
-  // file:// detection lives in an inline script in index.html — it
-  // needs to run even when ES module imports are blocked by CORS.
-  renderRaceCards();
+window.addEventListener('DOMContentLoaded', async () => {
   attachEvents();
-  // URL params for deep-linking and testing:
-  //   ?race=<id>      auto-load that race
-  //   ?tab=<panelId>  open a specific drill-down tab (loop-comparison,
-  //                   pace-by-grade, stop-classification, daylight-overlay,
-  //                   elevation-profile)
-  //   ?game=1         open the Re-Run modal
-  //   ?postcard=1     navigate to the Postcard
-  //   ?sliders=L2stop:12,L2effort:1.05,L3stop:47,L3effort:1.10
-  //                   preset Re-Run sliders for testing/sharing
   const params = new URLSearchParams(window.location.search);
-  const raceParam = params.get('race');
-  if (raceParam) {
-    const race = KNOWN_RACES.find(r => r.id === raceParam);
-    if (race) {
-      loadRace(race).then(() => {
-        const tabParam = params.get('tab');
-        if (tabParam && document.getElementById(tabParam)) {
-          activateDrillTab(tabParam);
-        }
-        const traceParam = params.get('trace');
-        if (traceParam) setTraceMode(traceParam);
-        if (params.get('game') || params.get('sliders')) {
-          openReRun();
-          const slidersParam = params.get('sliders');
-          if (slidersParam) applySlidersFromUrl(slidersParam);
-        }
-        else if (params.get('postcard')) {
-          openPostcard();
-          if (params.get('postcard') === 'focus') togglePostcardFocus();
-        }
-        else if (params.get('faq')) {
-          const fqid = params.get('faq');
-          openFaq(fqid && fqid !== '1' ? fqid : undefined);
-        }
-      });
-    }
+  const dashboard = params.get('race') === RIVERLANDS.id;
+  const loaded = await loadRace(RIVERLANDS, dashboard);
+  if (!loaded || !dashboard) return;
+
+  // Preserve links to the original analysis, Re-Run and FAQ views.
+  const tab = params.get('tab');
+  if (tab && document.getElementById(tab)) activateDrillTab(tab);
+  const trace = params.get('trace');
+  if (trace) setTraceMode(trace);
+  if (params.get('game') || params.get('sliders')) {
+    openReRun();
+    if (params.get('sliders')) applySlidersFromUrl(params.get('sliders'));
+  } else if (params.get('postcard')) {
+    openPostcard();
+    if (params.get('postcard') === 'focus') togglePostcardFocus();
+  } else if (params.get('faq')) {
+    const id = params.get('faq');
+    openFaq(id === '1' ? undefined : id);
   }
 });
 
 function attachEvents() {
   document.getElementById('back-to-picker').addEventListener('click', () => showScreen('picker'));
+  document.getElementById('play-chase').addEventListener('click', () => showScreen('picker', true));
   document.getElementById('game-it-btn').addEventListener('click', openReRun);
-  document.getElementById('postcard-btn').addEventListener('click', openPostcard);
   document.getElementById('back-from-postcard').addEventListener('click', () => showScreen('dashboard'));
   document.getElementById('postcard-print').addEventListener('click', () => window.print());
   document.getElementById('postcard-mode-toggle').addEventListener('click', togglePostcardFocus);
@@ -112,54 +90,6 @@ function attachEvents() {
   document.getElementById('about-btn').addEventListener('click', openAbout);
   document.querySelectorAll('[data-close-about]').forEach(el => el.addEventListener('click', closeAbout));
 
-  // Drag-drop and click-to-pick wiring. Skipped when the dropzone is
-  // marked is-disabled in HTML — keeps the page from reacting to drops
-  // when the UI is greyed out. Re-enable by removing the is-disabled
-  // class on #dropzone (and updating the copy in index.html).
-  const dz = document.getElementById('dropzone');
-  if (dz && !dz.classList.contains('is-disabled')) {
-    // Window-level so drops anywhere on the page route to the handler;
-    // otherwise the browser's default behavior opens the file in a new
-    // tab when the drop lands outside the dropzone bounds. Always
-    // preventDefault on dragover/drop — the dataTransfer.types check is
-    // unreliable on some browser/OS combos, and a single missed
-    // preventDefault is enough for the browser to take over.
-    window.addEventListener('dragenter', e => {
-      if (hasFiles(e)) dz.classList.add('is-active');
-    });
-    window.addEventListener('dragover', e => {
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    });
-    window.addEventListener('dragleave', e => {
-      if (e.relatedTarget === null && e.clientX === 0 && e.clientY === 0) {
-        dz.classList.remove('is-active');
-      }
-    });
-    window.addEventListener('drop', e => {
-      e.preventDefault();
-      dz.classList.remove('is-active');
-      const files = e.dataTransfer && e.dataTransfer.files;
-      if (files && files.length > 0) loadDroppedFile(files[0]);
-    });
-
-    const fileInput = document.getElementById('file-input');
-    dz.addEventListener('click', () => fileInput && fileInput.click());
-    dz.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        fileInput && fileInput.click();
-      }
-    });
-    if (fileInput) {
-      fileInput.addEventListener('change', e => {
-        const file = e.target.files && e.target.files[0];
-        if (file) loadDroppedFile(file);
-        fileInput.value = '';  // allow same-file re-upload
-      });
-    }
-  }
-
   // Esc closes modals
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { closeReRun(); closeSavedList(); closeAbout(); }
@@ -183,46 +113,21 @@ function activateDrillTab(panelId) {
 
 // ─────────── View routing ───────────
 
-function showScreen(name) {
+function showScreen(name, resumeRace = false) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(`screen-${name}`).classList.add('active');
+  if (name === 'picker') chase.show(resumeRace);
+  else chase?.hide();
   window.scrollTo(0, 0);
 }
 
-// ─────────── File picker ───────────
+// ─────────── Race loading ───────────
 
-function renderRaceCards() {
-  const grid = document.getElementById('card-grid');
-  grid.innerHTML = '';
-  const cards = [...KNOWN_RACES];
-  if (state.uploadedGpx) cards.push(state.uploadedGpx);
-  for (const race of cards) {
-    const card = document.createElement('button');
-    card.className = 'race-card';
-    card.type = 'button';
-    card.innerHTML = `
-      <div class="race-card-icon">${race.icon || '↗'}</div>
-      <div class="race-card-body">
-        <div class="race-card-title">${escapeHtml(race.title)}</div>
-        <div class="race-card-stats">${escapeHtml(race.sub)}</div>
-      </div>
-      <div class="race-card-arrow">→</div>
-    `;
-    card.addEventListener('click', () => loadRace(race));
-    grid.appendChild(card);
-  }
-}
-
-async function loadRace(race) {
+async function loadRace(race, dashboard = true) {
   try {
-    let text;
-    if (race.gpxText) {
-      text = race.gpxText;
-    } else {
-      const res = await fetch(race.file);
-      if (!res.ok) throw new Error(`Could not fetch ${race.file}`);
-      text = await res.text();
-    }
+    const res = await fetch(race.file);
+    if (!res.ok) throw new Error(`Could not fetch ${race.file}`);
+    const text = await res.text();
     const parsed = parseGpx(text);
     if (!parsed.hasTime) {
       alert('This GPX has no timestamps. Pace and stops can\'t be derived.');
@@ -236,51 +141,25 @@ async function loadRace(race) {
       parsed.points, metrics.loops, metrics.stops, metrics.daylight, metrics.cumDist, metrics.grades
     );
     initSliders();
-    showScreen('dashboard');     // make container visible before sizing map/chart
-    renderDashboard();
+    chase = createChase({
+      points: parsed.points, metrics,
+      onDashboard: openDashboard,
+      onAbout: openAbout
+    });
+    if (dashboard) openDashboard();
+    else chase.show();
+    return true;
   } catch (e) {
     console.error(e);
-    alert('Failed to load GPX: ' + e.message);
+    document.getElementById('race-content').innerHTML =
+      '<p class="trail-loading">Could not open Riverlands. <a href="">Try again</a></p>';
+    return false;
   }
 }
 
-function hasFiles(e) {
-  if (!e.dataTransfer) return false;
-  // dataTransfer.types is a list-like; "Files" is present when files are being dragged.
-  const types = e.dataTransfer.types;
-  if (!types) return false;
-  for (let i = 0; i < types.length; i++) {
-    if (types[i] === 'Files') return true;
-  }
-  return false;
-}
-
-function handleDrop(e) {
-  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (!file) return;
-  loadDroppedFile(file);
-}
-
-function loadDroppedFile(file) {
-  if (!/\.gpx$/i.test(file.name)) {
-    alert('Please drop a .gpx file. Got: ' + file.name);
-    return;
-  }
-  const reader = new FileReader();
-  reader.onerror = () => alert('Could not read file: ' + (reader.error && reader.error.message));
-  reader.onload = () => {
-    const text = reader.result;
-    state.uploadedGpx = {
-      id: 'uploaded-' + Date.now(),
-      title: file.name.replace(/\.gpx$/i, ''),
-      sub: 'Uploaded GPX (cleared on reload)',
-      gpxText: text,
-      icon: '↑'
-    };
-    renderRaceCards();
-    loadRace(state.uploadedGpx);
-  };
-  reader.readAsText(file);
+function openDashboard() {
+  showScreen('dashboard');
+  renderDashboard();
 }
 
 // ─────────── Dashboard ───────────
@@ -295,9 +174,6 @@ function renderDashboard() {
 
   // Hide loop-dependent buttons if not a loop course
   document.getElementById('game-it-btn').style.display = m.isLooped ? '' : 'none';
-  document.getElementById('postcard-btn').style.display =
-    (state.inflections && state.inflections.length > 0) ? '' : 'none';
-
   renderSummaryBand();
   renderMap();
   renderTimelineChart();

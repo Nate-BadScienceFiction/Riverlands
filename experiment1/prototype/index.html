@@ -3,22 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Riverlands Tribute</title>
+  <title>Riverlands Tribute · Beat the Ghost</title>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=0.11">
+  <link rel="stylesheet" href="trail.css?v=0.11">
 </head>
 <body>
 
-<!-- Help/about button — fixed top-right, visible on every screen. Opens
-     #about-modal. The "v0.10" badge text is populated from APP_VERSION
-     in app.js so there's a single source of truth for the version. -->
+<!-- The game has its own help controls, analysis uses this shortcut. -->
 <button id="about-btn" class="about-btn" type="button" aria-label="About this app">?</button>
 
-<!-- file:// detection. Inline non-module script so it runs even when ES
-     module imports are blocked by CORS. Without this, opening index.html
-     by double-click silently fails: the static page renders but no JS
-     interactions work (race cards missing, drag-drop falls through to
-     the browser's default "open file in tab" behavior). -->
+<!-- Remains visible even when a file:// page cannot import ES modules. -->
 <script>
 (function () {
   if (location.protocol !== 'file:') return;
@@ -28,8 +23,6 @@
     banner.innerHTML =
       '<strong>This page is opened over <code>file://</code>. Most of the app will not work.</strong> ' +
       'ES module imports and the bundled GPX are blocked by browser CORS rules. ' +
-      'Drag-drop falls through to the browser\'s default "open file in tab" behavior, ' +
-      'which is what you saw. ' +
       'Fix: serve over HTTP. From the <code>experiment1/prototype</code> folder run ' +
       '<code>python -m http.server 8765</code> and open ' +
       '<code>http://localhost:8765/</code>.';
@@ -39,42 +32,29 @@
 </script>
 
 
-<!-- ============ SCREEN 1: File Picker ============ -->
-<section id="screen-picker" class="screen active">
-  <header class="hero">
-    <h1>Riverlands Tribute <span class="version-badge" data-version></span></h1>
-    <p class="tagline">Trail-running races as data, analysis, and small games.</p>
-  </header>
-
-  <main class="picker">
-    <h2 class="section-label">Available races</h2>
-    <div class="card-grid" id="card-grid">
-      <!-- Cards rendered by app.js -->
-    </div>
-
-    <div class="dropzone is-disabled" id="dropzone" aria-disabled="true" tabindex="-1">
-      <p class="dropzone-title">Drag-and-drop is disabled in this build</p>
-      <p class="dropzone-sub">Use the Riverlands race card above, or download the bundled GPX:
-        <a href="data/Riverlands.gpx" download>Riverlands.gpx</a>.
-      </p>
-    </div>
-    <input type="file" id="file-input" accept=".gpx,application/gpx+xml,application/xml" style="display:none">
-
+<!-- ============ SCREEN 1: Beat the Ghost ============ -->
+<section id="screen-picker" class="screen active trail">
+  <main id="race-game" aria-label="Beat the Ghost">
+    <canvas id="race-art" aria-hidden="true"></canvas>
+    <header id="race-nav"></header>
+    <div id="race-content"><p class="trail-loading">Reading the Riverlands track…</p></div>
+    <div class="trail-sr" id="race-announcer" role="status"></div>
+    <dialog id="race-dialog" aria-labelledby="trail-title"></dialog>
   </main>
 </section>
 
 <!-- ============ SCREEN 2: Analysis Dashboard ============ -->
 <section id="screen-dashboard" class="screen">
   <header class="dash-header">
-    <button class="btn-icon back-btn" id="back-to-picker" aria-label="Back to file picker">←</button>
+    <button class="btn-icon back-btn" id="back-to-picker" aria-label="Back to Riverlands">←</button>
     <div class="dash-title">
       <h2 id="dash-title">Riverlands</h2>
       <p class="dash-sub" id="dash-sub">—</p>
     </div>
     <div class="dash-actions">
       <button class="btn" id="faq-btn">FAQ</button>
-      <button class="btn is-disabled" id="postcard-btn" disabled title="Postcard authoring is on hold for this build — try the FAQ for rolled-up answers.">Postcard</button>
-      <button class="btn btn-accent" id="game-it-btn">Game it →</button>
+      <button class="btn" id="game-it-btn">Re-Run</button>
+      <button class="btn btn-accent" id="play-chase">Beat the Ghost →</button>
     </div>
   </header>
 
@@ -279,7 +259,7 @@
 <script src="vendor/suncalc.js"></script>
 
 <!-- ============ App ============ -->
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=0.11"></script>
 
 </body>
 </html>

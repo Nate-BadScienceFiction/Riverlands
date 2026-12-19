@@ -1,12 +1,26 @@
 # Riverlands Tribute
 
-A static-web prototype that turns a single GPX file from a long trail race into:
+**Beat the Ghost** is a turn-based trail race against one real GPS recording from Androscoggin Riverlands State Park in Maine. The runner completed three loops of the Riverlands 100 on May 2–3, 2026 and missed the cutoff. The game ends at the last recorded point, 74.64 miles and 25:18:24 after the start.
 
-- an **analysis dashboard** with map, elevation/pace timeline, drill-down tabs, and confidence-labeled metrics
-- **Re-Run**, a counterfactual *"what if I'd held a different pace"* game with a banded pool model
-- a **race FAQ** answering rolled-up attribution questions — *what did the steepest sections cost me, what did stops cost me, how was my finish time spent across stops vs steeps vs darkness vs everything else?*
+![Beat the Ghost start screen](media/trailhead.png)
 
-Built around a single race: a 74.6-mile, 25 h 18 m, three-loop run at Androscoggin Riverlands State Park in Maine on May 2–3, 2026.
+## Play a run
+
+Choose **Start run** for a fresh deal or **Daily deal** to play the same challenge as everyone else that day. The daily changes at midnight in Maine.
+
+1. Look at the hills ahead. A hike on a climb rebuilds energy at a smaller time cost than a hike on a descent.
+2. Choose a pace and one card. A match earns its printed reward and one spark. The other three cards stay in your hand. Try hiking with Trail mix, then surging with Breakaway.
+3. Spend three sparks on a kick. Save it for a descent or rolling terrain to get four more minutes. Tap **Leg forecast** to see the arithmetic, then commit.
+4. Every four legs, pick gear for the rest of the run. An optional wager puts six minutes on the line over the next four legs.
+5. After leg 24, inspect your lead chart, watch the race unfold on the GPS trace, or try the same deal again. The browser saves progress and best times locally.
+
+![Playing a night descent on the third loop](media/beat-the-ghost.png)
+
+The ghost uses every recorded second, including stops. The player's time, cards, equipment, wagers, medals and illustrated landscape are game elements. The [prototype notes](experiment1/prototype/README.md) explain the split calculations and interpolation.
+
+## Explore the recording
+
+Choose **Race data** for the map, elevation and pace timeline, and confidence-labeled metrics. **Re-Run** opens the original counterfactual sliders. The **FAQ** explores how much time went to stops, steep grades and darkness.
 
 ![Dashboard](media/dashboard.png)
 
@@ -79,14 +93,14 @@ Same code, no install needed. (The live OSM tile toggle is more useful in the de
         ├── README.md           # focused on running and testing
         ├── index.html
         ├── app.js              # state, view routing, rendering
-        ├── styles.css
+        ├── styles.css, trail.css
         ├── server.py + serve.bat + serve.sh
         ├── requirements.txt
-        ├── lib/                # gpx, metrics, inflections, rerun, postcard, faq
+        ├── lib/                # course, chase, replay, scenery and GPX analysis
         ├── vendor/             # Leaflet, Chart.js, suncalc, pre-cached map tiles
         ├── data/Riverlands.gpx # test fixture
         ├── scripts/cache_tiles.py  # tile pre-fetcher (re-runnable)
-        └── tests/              # 22 synthetic + 24 Node + 25 browser assertions
+        └── tests/              # game, GPS fidelity and browser regression checks
 ```
 
 ## How it was built
@@ -97,6 +111,8 @@ Tests run in three places:
 
 | Suite | Where | What it checks |
 |---|---|---|
+| `tests/chase*.test.mjs` | Node | Race rules, track coverage, saves, wagers and replay positions |
+| `tests/chase-browser.mjs` | Playwright | Full race, rematch, mobile controls and legacy analysis links |
 | `tests/synthetic.test.mjs` | Node | 22 assertions on synthetic fixtures (no-elevation, no-time, point-to-point, two-loop, etc.) |
 | `tests/node-runner.mjs`    | Node | 24 assertions on the Riverlands GPX (verified-numbers acceptance gate) |
 | `tests/test-runner.html`   | Browser | 25 assertions including a SunCalc-dependent astronomical check |
@@ -105,8 +121,7 @@ Run them:
 
 ```bash
 cd experiment1/prototype
-node tests/synthetic.test.mjs
-node tests/node-runner.mjs
+npm test
 # Browser suite: open http://localhost:8765/tests/test-runner.html
 ```
 
