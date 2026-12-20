@@ -18,8 +18,8 @@ const browser = await chromium.launch({
 });
 const errors = [];
 
-async function newPage(viewport) {
-  const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
+async function newPage(viewport, hasTouch = false) {
+  const context = await browser.newContext({ viewport, hasTouch, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
@@ -96,7 +96,15 @@ try {
       await page.locator('.t-camp-pick').waitFor();
       const offered = page.locator('.t-camp-pick [data-do^="take-"]');
       assert.ok(await offered.count() >= 1);
-      if (n === 4) await page.locator('#t-bet').check();
+      if (n === 4) {
+        await page.locator('#t-bet').check();
+        const atCamp = await page.locator('.t-clocks').innerText();
+        await page.keyboard.press('p');
+        await page.locator('.t-plan').waitFor();
+        await page.keyboard.press('Escape');
+        assert.ok(await page.locator('#t-bet').isChecked());
+        assert.equal(await page.locator('.t-clocks').innerText(),atCamp);
+      }
       await offered.first().click();
       camps++;
       await legNumber(page, n + 1);
@@ -105,6 +113,9 @@ try {
     }
 
     if (n === 1) {
+      await page.locator('.t-last').click();
+      assert.match(await page.locator('#race-dialog .t-now').innerText(),/^1 · /);
+      await click(page,'close');
       await coach.waitFor();
       assert.doesNotMatch(await coach.innerText(), /You got this!/);
     }
@@ -186,6 +197,77 @@ try {
   await phone.context().close();
   console.log('Phone viewport and leg interaction passed.');
 
+  const pointer = await newPage({width:1366,height:768});
+  await pointer.goto(new URL('?six=1',base).href);
+  await legNumber(pointer,23);
+  assert.equal(await pointer.locator('.t-plan').count(),0);
+  const drag = async (card,target) => {
+    const stamp = button(pointer,card).locator('.t-stamp');
+    await stamp.scrollIntoViewIfNeeded();
+    const from = await stamp.boundingBox();
+    const to = await target.boundingBox();
+    assert.ok(from && to);
+    await pointer.mouse.move(from.x+from.width/2,from.y+from.height/2);
+    await pointer.mouse.down();
+    await pointer.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:12});
+    await pointer.locator('.t-carry').waitFor();
+  };
+  await drag('card1',button(pointer,'hill-23'));
+  await pointer.mouse.up();
+  await pointer.locator('.t-carry').waitFor({state:'detached'});
+  const pins = pointer.locator('.t-plan');
+  const clocks = await pointer.locator('.t-clocks').innerText();
+  assert.match(await pins.locator('[data-do="hill-23"]').innerText(),/Breakaway/);
+  assert.match(await pins.locator('[data-do="hill-22"]').innerText(),/Pursuit/);
+  const plan = await pins.innerText();
+  const offTarget = pointer.locator('.t-leg h1');
+  await drag('card0',offTarget);
+  await pointer.mouse.up();
+  await pointer.locator('.t-carry').waitFor({state:'detached'});
+  assert.equal(await pins.innerText(),plan);
+  await drag('card2',offTarget);
+  await pointer.keyboard.press('Escape');
+  await pointer.mouse.up();
+  await pointer.locator('.t-carry').waitFor({state:'detached'});
+  assert.equal(await pins.innerText(),plan);
+  assert.equal(await pointer.locator('.t-clocks').innerText(),clocks);
+  assert.equal(await button(pointer,'hill-22').getAttribute('aria-current'),'step');
+  assert.equal(await button(pointer,'hill-23').getAttribute('aria-pressed'),'true');
+  await pointer.context().close();
+  console.log('Desktop pointer card reservation, invalid drop and cancellation passed.');
+
+  const touch = await newPage({width:390,height:844},true);
+  await touch.goto(new URL('?six=1',base).href);
+  await legNumber(touch,23);
+  assert.equal(await touch.locator('.t-plan').count(),0);
+  const touchClocks = await touch.locator('.t-clocks').innerText();
+  const stamp = await button(touch,'card1').locator('.t-stamp').boundingBox();
+  const hillTarget = await button(touch,'hill-23').boundingBox();
+  assert.ok(stamp && hillTarget);
+  const start = {x:stamp.x+stamp.width/2,y:stamp.y+stamp.height/2};
+  const end = {x:hillTarget.x+hillTarget.width/2,y:hillTarget.y+hillTarget.height/2};
+  const cdp = await touch.context().newCDPSession(touch);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[start]});
+  for (let i=1;i<=8;i++) {
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
+      x:start.x+(end.x-start.x)*i/8,y:start.y+(end.y-start.y)*i/8
+    }]});
+  }
+  await touch.locator('.t-carry').waitFor();
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await touch.locator('.t-carry').waitFor({state:'detached'});
+  const touchPins = touch.locator('.t-plan');
+  assert.match(await touchPins.locator('[data-do="hill-23"]').innerText(),/Breakaway/);
+  assert.match(await touchPins.locator('[data-do="hill-22"]').innerText(),/Pursuit/);
+  await button(touch,'hill-22').tap();
+  await legNumber(touch,23);
+  assert.equal(await touch.locator('.t-clocks').innerText(),touchClocks);
+  assert.equal(await button(touch,'hill-22').getAttribute('aria-current'),'step');
+  assert.match(await touchPins.locator('[data-do="hill-23"]').innerText(),/Breakaway/);
+  await cdp.detach();
+  await touch.context().close();
+  console.log('Touch card reservation and tap back passed.');
+
   const hill = await newPage({width:360,height:740});
   const climb = sixMiles(course);
   const descent = play(course,climb,{p:1,slot:2});
@@ -201,13 +283,29 @@ try {
   await legNumber(hill,23);
   assert.equal(await hill.locator('.t-coach').isVisible(),false);
   assert.match(await button(hill,'math').innerText(),/Gain 02:19/);
-  assert.match(await button(hill,'math').innerText(),/Pursuit \+6m · Headlamp \+4m[\s\S]*Handicap −07:41/);
   await click(hill,'math');
+  const math = hill.locator('#race-dialog');
+  assert.match(await math.innerText(),/Game handicap\s*\+07:41/);
+  assert.match(await math.innerText(),/Pursuit.*\s*\u221206:00/);
+  assert.match(await math.innerText(),/Headlamp\s*\u221204:00/);
   assert.match(await hill.locator('#race-dialog').innerText(),/Run −1 · Gel belt \+1/);
   await click(hill,'close');
   assert.match(await button(hill,'pace2').innerText(),/4 energy short/);
   assert.match(await button(hill,'kick').innerText(),/1 spark short/);
+  assert.equal(await hill.locator('.t-plan').count(),0);
+  assert.match(await button(hill,'scout').textContent(),/Next \u00b7 24\s+Descent\s+Surge 3\s*\u00b7 Kick 15m/);
+  await click(hill,'scout');
+  assert.equal(await button(hill,'hill-23').getAttribute('aria-pressed'),'true');
   assert.match(await hill.locator('.t-plan').innerText(),/Surge costs 3 energy[\s\S]*Kick saves 15 min/);
+  await click(hill,'pace0');
+  await hill.keyboard.press('Escape');
+  assert.equal(await hill.locator('.t-plan').count(),0);
+  await hill.keyboard.press('p');
+  await click(hill,'hill-23');
+  assert.equal(await button(hill,'pace0').getAttribute('aria-pressed'),'true');
+  await click(hill,'clear');
+  await click(hill,'plan');
+  assert.equal(await hill.locator('.t-plan').count(),0);
   assert.match(await button(hill,'card1').innerText(),/Miss · Save 1 min[\s\S]*Match · 8m/);
   await click(hill,'card1');
   assert.match(await button(hill,'math').innerText(),/Lose 02:41/);
@@ -236,8 +334,11 @@ try {
   assert.match(await button(hill,'math').innerText(),/Breakaway misses/);
   assert.match(await button(hill,'hill-23').innerText(),/!/);
   await hill.keyboard.press('Space');
-  await legNumber(hill,23);
+  assert.match(await legTicker(hill).innerText(),/Scouting · Leg 24/i);
+  assert.equal(await button(hill,'hill-22').getAttribute('aria-current'),'step');
+  assert.equal(await hill.locator('.t-you b').innerText(),'22:19:55');
   await click(hill,'back-plan');
+  await legNumber(hill,23);
   assert.match(await hill.locator('.t-plan').innerText(),/1 energy short · Cell \+1[\s\S]*Miss · Surge after a hike/);
   assert.ok(await hill.locator('.t-plan small').evaluateAll(lines => lines.every(el => el.scrollWidth<=el.clientWidth)));
   await click(hill,'pace0');

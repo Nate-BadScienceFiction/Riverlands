@@ -10,11 +10,11 @@ Choose **Six Miles to Go** at the trailhead for a short practice race over the f
 
 1. Look at the hills ahead to see the energy cost of Surge and the time you could save with Kick. A hike on a climb rebuilds energy at a smaller time cost than a hike on a descent.
 2. Choose a pace and one card. Each card shows its payoff for the selected pace, its match condition and match reward. A match earns one spark. A miss still saves one minute. The other three cards stay in your hand.
-3. Spend three sparks on a kick. Save it for a descent or rolling terrain to get four more minutes. Check the controls for energy or spark shortages, then tap **Leg forecast** to compare your split with the ghost before committing.
-4. Stop at camp after every four legs, up to five times, and pick a piece of gear. An optional wager puts six minutes on the line over the next four legs. Choose the **Pack trial** for equipment with limited active slots and supplies that run out.
-5. After leg 24, inspect your lead chart, watch the race unfold on the GPS trace, or try the same deal again. The browser saves progress and best times locally.
+3. Spend three sparks on a kick. Save it for a descent or rolling terrain to get four more minutes. Check the controls for energy or spark shortages, then tap **Leg forecast** for the step-by-step split and resource calculations. The runner previews your selected pace and Kick as you choose them. The game respects reduced-motion settings.
+4. Stop at camp after every four legs, up to five times, and review your last split before choosing gear. An optional wager puts six minutes on the line over the next four legs. Choose the **Pack trial** for equipment with limited active slots and supplies that run out.
+5. After leg 24, see your result, elapsed time, gap and lead chart, watch the race unfold on the GPS trace, or try the same deal again. Short practice finishes show a leg-by-leg comparison and let you expand the full 24-leg chart. The browser saves progress and best times locally.
 
-Tap the elevation profile to plan up to four consecutive legs and see how your choices affect the projected gap, energy and sparks. You can ask the coach for advice, mute tips, or try a suggested stretch of the race in practice before returning to your original run.
+Tap the trail sign to scout the next hill. Choose **Plan** beside the elevation profile to see up to four legs, including the current one. Drag a card’s illustration to a hill or tap the hill and then the card. Watch what happens to your projected gap, energy and sparks. Press **P** to toggle the plan or **Escape** to close it and keep your pins. Tap Coach to mute tips or **Ask** for advice.
 
 ![Planning the night descent after the steeps on loop three](media/beat-the-ghost.png)
 

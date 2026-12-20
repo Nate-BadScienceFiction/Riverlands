@@ -59,8 +59,8 @@ function landscape(c, w, h, mood, hero, variant) {
   const r = randomStream(437 + variant * 17);
   const [sky, mid, horizon, light, far, ridge, cliffs, shore, trees, near, dark, water, deep] = colors[mood];
   const night = mood === 'night';
-  const sunX = w * (hero ? 0.738 : 0.63 + 0.1 * Math.cos(variant));
-  const sunY = h * (hero ? 0.335 : 0.29);
+  const sunX = w * (hero ? 0.738 : w<680 ? 0.58 + 0.08 * Math.cos(variant) : 0.63 + 0.1 * Math.cos(variant));
+  const sunY = h * (hero ? 0.335 : 0.31);
   const radius = Math.min(h * (hero ? 0.105 : 0.135), w * 0.102);
   const bank = h * 0.57;
   c.fillStyle = fade(c, 0, bank, sky, mid, horizon);
@@ -151,10 +151,13 @@ function landscape(c, w, h, mood, hero, variant) {
   for (let i = 0; i < 56; i++) {
     const right = i % 2 === 1;
     const u = r() ** 1.5;
-    const x = w * (right ? 1 - u * 0.16 : u * 0.39);
+    const x = w * (right ? 1 - u * (w<680 && !hero ? .08 : .16) : u * 0.39);
     const ht = h * (0.1 + (1 - u) * (0.21 + r() * 0.58));
     pine(c, r, x, h * 0.875, ht, i < 24 ? near : dark);
   }
+  // Back the close treeline with dark earth where a downhill opens the view.
+  polygon(c,dark,0,h*.82,w*.39,h*.863,w*.52,h,w,h,w,h*1.1,0,h*1.1);
+  polygon(c,dark,w*.76,h,w*.94,h*.836,w,h*.80,w,h);
   if (hero) {
     const tint = c.createLinearGradient(0,0,w*0.7,0);
     tint.addColorStop(0, '#071e21df');
@@ -177,6 +180,13 @@ const poses = [
   [-28,29,-10,19, 49], [-28,19,-7,20, 72], [-22,15,0,20, 92], [-10,19,10,17, 88],
   [4,23,16,12, 57], [16,31,18,12, 16]
 ];
+// A walking stride keeps one foot planted throughout. The heel recovers
+// below the knee, with less vertical travel than the running gait.
+const walk = [
+  [14,39,10,19,-13],[9,40,7,20,0],[4,40,5,20,0],[-1,40,2,20,0],
+  [-6,40,0,20,0],[-11,39,-3,20,8],[-16,37,-5,20,22],[-17,34,0,20,42],
+  [-10,33,6,19,44],[0,34,10,17,30],[10,35,12,16,4],[15,37,10,17,-12]
+];
 function joint(c, fill, x, y, u, v, a, b) {
   const len = Math.hypot(u - x, v - y);
   const dx = (y - v) / len, dy = (u - x) / len;
@@ -185,19 +195,22 @@ function joint(c, fill, x, y, u, v, a, b) {
   oval(c, fill, x, y, a);
   oval(c, fill, u, v, b);
 }
-function stride(c, phase, ghost, night) {
+function stride(c, phase, ghost, night, pace=1, poles=false, resting=false) {
   const ink = ghost ? '#a7eeed' : '#09242c', shadow = ghost ? '#8ebec8' : '#80362c';
   const skin = ghost ? '#ddffff' : '#f79b5a', sun = ghost ? '#fff' : '#ffdb8a';
   const shirt = ghost ? '#edfffd' : '#f14c21', shade = ghost ? '#c9f2ef' : '#b22818';
   const white = ghost ? '#ffffff' : '#ffefcb';
   const t = phase * TAU;
-  const bob = 1.8 * Math.sin(t*2 + 0.25);
+  const hiking = pace===0;
+  const bob = resting ? .55*Math.sin(t) : hiking ? .7*Math.cos(t*2) : 1.8*Math.sin(t*2+.25);
   c.save();
   c.translate(0, -43 + bob);
   function leg(back) {
-    const p = (phase + (back ? 0.5 : 0)) % 1 * poses.length;
-    const a = Math.floor(p), b = (a+1)%poses.length;
-    const [x,y,kx,ky,angle] = poses[a].map((v,i) => v + (poses[b][i] - v) * (p-a));
+    const gait = hiking ? walk : poses;
+    const p = (phase + (back ? 0.5 : 0)) % 1 * gait.length;
+    const a = Math.floor(p), b = (a+1)%gait.length;
+    const [x,y,kx,ky,angle] = resting ? [back?9:-8,40-bob,back?6:-2,21,0] :
+      gait[a].map((v,i) => v + (gait[b][i] - v) * (p-a));
     const tone = back ? shadow : skin;
     joint(c, tone, 0,0,kx,ky,5.8,3.5);
     joint(c, tone, kx,ky,x,y,3.3,2);
@@ -214,18 +227,26 @@ function stride(c, phase, ghost, night) {
   function arm(back) {
     const dir = back ? 1 : -1;
     const f = dir * Math.cos(t+0.2);
-    const x = 3 + 14*f - 6, y = -24+Math.sqrt(310-(x-3)**2)*0.87;
+    const x = resting ? (back?10:-10) : (hiking ? 1 : 0) + (hiking ? 9 : 13)*f;
+    const y = -24+Math.sqrt(300-(x-4)**2);
     const tone = back ? shadow : skin;
     joint(c,tone,4,-24,x,y,3.8,2.8);
-    const u=x+13-5*f, v=y-5-7*f;
+    const u=resting ? (back?13:0) : x+(hiking&&!poles ? 8 : 13)-4*f;
+    const v=resting ? (back?5:-1) : y+(hiking&&!poles ? 8 : -5)-8*f;
+    if (poles && hiking) {
+      const px = u - 19 + f * 11;
+      joint(c,back?ink:white,u+1,v-3,px,41,.8,.65);
+      joint(c,shirt,u+1,v-3,u-1,v+4,1.2,1);
+    }
     joint(c,tone,x,y,u,v,2.8,1.9);
     oval(c,back?shadow:sun,u+1,v-1,3,3.3);
     joint(c,back?shade:shirt,4,-24,(x+4)*0.5,(y-24)*0.5,5.1,4.8);
     if (!back) joint(c,ink,x+(u-x)*0.8,y+(v-y)*0.8,u-1,v+1,2.5,2.5);
   }
   leg(true);
-  arm(true);
   leg(false);
+  c.rotate(resting ? -.14 + .018*Math.sin(t) : hiking ? -.1 : pace===2 ? .12 : 0);
+  arm(true);
   polygon(c,shirt,-8,-2,-5,-20,0,-29,9,-30,14,-23,9,-10,7,-1);
   polygon(c,shade,-8,-2,-5,-20,1,-24,4,-11,10,-12,8,-4);
   joint(c,ink,-8,-13,-4,-23,5.7,5.8);
@@ -282,99 +303,301 @@ function buffer(w,h,dpr=1){
   return el;
 }
 
+// Ink silhouettes between the lake and the runner move more slowly than the trail.
+// Never cross the runner's layer with a trunk, even on a small phone.
+function roadside(c,w,h,night,variant) {
+  const r = randomStream(1191 + variant * 37);
+  const edge = night ? '#0a2036' : '#0d2a2a';
+  const shadow = night ? '#051524' : '#092121';
+  const density = [1,.60,1.3,.42,.76,.42,1.1,.58,.28][variant] ?? .7;
+  for (let i=0;i<Math.ceil(w/250);i++) {
+    const x = r()*w;
+    const ht = (r()*.16+.045)*h*density;
+    for (let k=0;k<9;k++) {
+      const dx = (k-4)*h*.021;
+      const size = (1-Math.abs(k-4)*.18)*ht*(.5+r());
+      pine(c,r,x+dx,h*.838,size,k%2 ? edge : shadow);
+    }
+  }
+  // Small cairns and occasional trail blazes along the bank.
+  for (let i=0;i<w/340;i++) {
+    const x=r()*w,y=h*.82,s=h*.0018;
+    c.save();
+    c.translate(x,y);
+    c.scale(s,s);
+    polygon(c,shadow,-18,0,-13,-7,-6,-5,0,-9,11,-8,16,1);
+    polygon(c,edge,-6,-9,-4,-13,3,-13,7,-9);
+    polygon(c,shadow,-4,-13,-2,-17,1,-16,4,-13);
+    if(i%3===0){
+      polygon(c,edge,9,1,10,-45,14,-47,15,1);
+      polygon(c,night?'#a9eeee':'#ff8d42',10,-43,14,-44,14,-35,10,-34);
+    }
+    c.restore();
+  }
+}
+
+function shelter(c,w,h,night) {
+  const size=Math.min(w/855,h/218);
+  c.save();
+  c.translate(w*(w<=680 ? .85 : .817),h*.825);
+  c.scale(size,size);
+  const dark='#122b32',wood='#8b4731',canvas='#f55626',trim='#ffbc53';
+  polygon(c,night?'#14223c':'#19393d',-70,-2,-59,-92,53,-96,74,0);
+  polygon(c,wood,-39,-3,-40,-91,48,-91,47,-3);
+  const glow=c.createRadialGradient(3,-68,0,3,-68,78);
+  glow.addColorStop(0,'#fff4a2'); glow.addColorStop(.25,'#ffbf5a'); glow.addColorStop(1,'#ad3728');
+  polygon(c,glow,-36,0,-38,-95,37,-93,38,0);
+  for(const x of [-74,68]) joint(c,dark,x,-92,x,0,2.5,2.5);
+  polygon(c,'#c34828',-90,-88,-22,-150,45,-144,88,-90);
+  polygon(c,canvas,-89,-88,-22,-150,44,-88);
+  polygon(c,trim,-88,-88,-22,-150,-51,-89);
+  polygon(c,'#fff1b7',-93,-91,90,-91,88,-82,-91,-82);
+  for(let i=0;i<10;i++) polygon(c,i%2?canvas:dark,i*18-92,-83,i*18-79,-83,i*18-86,-73);
+  joint(c,dark,0,-90,0,-67,1,1);
+  oval(c,'#fffbe1',0,-64,5);
+  polygon(c,wood,-14,-2,-26,-5,-26,-26,-8,-26,5,-13,11,-1);
+  for(const x of [-59,48]) joint(c,dark,x,-31,x,1,2,2);
+  polygon(c,'#ffd779',-66,-34,58,-34,58,-26,-66,-27);
+  polygon(c,'#c65f2a',-66,-27,58,-26,58,-22,-66,-22);
+  polygon(c,'#d73a24',-41,-34,-45,-61,-15,-61,-18,-34);
+  c.fillStyle='#fff1ca';
+  c.fillRect(-46,-65,32,6);
+  c.fillRect(-39,-54,19,5);
+  for (let i=0;i<4;i++) {
+    const x=i*12+1;
+    polygon(c,'#fff9cb',x,-34,x-2,-46,x+8,-46,x+6,-34);
+  }
+  c.restore();
+}
+
+function finishGate(c,w,h,center) {
+  const width=Math.min(w*(w<=680 ? .55 : .38),h*1.5);
+  const top=Math.max(48,h*.208),y=h*.83;
+  const height=Math.min((y-top)*.23,width*.105);
+  const x0=center-width*.5,x1=center+width*.5;
+  const pole=Math.max(2,width*.008);
+  for(const x of [x0,x1]) {
+    joint(c,'#253533',x,top-pole*2,x,y,pole,pole);
+    oval(c,'#ffd385',x,top-pole*2,pole*1.4);
+  }
+  c.fillStyle='#ffefbd';
+  c.fillRect(x0,top,width,height);
+  c.save();
+  c.textAlign='center'; c.textBaseline='middle';
+  c.font='bold '+(height*.67)+'px Impact, sans-serif';
+  c.fillStyle='#123634';
+  c.fillText('FINISH',center,top+height*.54);
+  for (let i=0;i<10;i++) {
+    const size=height/3;
+    for(let j=0;j<3;j++) if((i+j)%2===0){
+      c.fillRect(x0+i*size,top+j*size,size,size);
+      c.fillRect(x1-(i+1)*size,top+j*size,size,size);
+    }
+  }
+  c.restore();
+}
+
+function marker(c,x,y,s,night,finish) {
+  c.save();
+  c.translate(x,y);
+  c.scale(s,s);
+  const pole=night?'#97c1c6':'#473831';
+  polygon(c,pole,-2,1,-2,-72,2,-72,2,1);
+  oval(c,'#ffdf90',0,-73,3);
+  polygon(c,'#ee5029',2,-71,30,-66,24,-59,31,-51,2,-56);
+  if (finish) {
+    for (let i=0;i<4;i++) for(let j=0;j<2;j++) {
+      const x=3+i*5,y=-70+i*.9+j*6;
+      polygon(c,(i+j)%2?'#ffefc7':'#162e2e',x,y,x+5,y+1,x+5,y+7,x,y+6);
+    }
+  } else {
+    polygon(c,'#fff3be',7,-67,16,-62,7,-59);
+  }
+  c.restore();
+}
+
+function drawBeam(c,x,y,sz,pace) {
+  const dy=pace===2?3:0;
+  const g=c.createLinearGradient(x,0,x+sz*132,0);
+  g.addColorStop(0,'#fffccb9c');
+  g.addColorStop(.5,'#f9f4c634');
+  g.addColorStop(1,'#fcf0c800');
+  polygon(c,g,x+sz*14,y-sz*(83-dy),x+sz*140,y-sz*90,x+sz*140,y+sz*9);
+}
+
+function streaks(c,x,y,sz,t,power) {
+  c.save();
+  c.globalAlpha=.18+.42*power;
+  for (let i=0;i<9;i++) {
+    const f=(t*1.6+i*.389)%1;
+    const u=x-sz*(9+f*74),v=y-sz*(12+(i*23)%61);
+    const len=sz*(5+14*power+(11*i)%7);
+    polygon(c,i%3 === 0?'#fceba2':'#abfff1',u,v,u-len,v+sz*1.4,u-len*.58,v-sz*.4);
+  }
+  c.restore();
+}
+
 export function createScene(canvas,hero=false) {
   const c=canvas.getContext('2d');
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
-  let w,h,bg,ground,scale,frame=0,active=false;
+  let w,h,bg,ground,bank,scale,grade,sceneKey,frame=0,active=false;
   let info={mood:'sunrise',variant:0,gap:0},move=null;
-  let distance=0,prev=0;
+  let distance=0,phase=.12,ghostPhase=.43,prev=0,pace=1,kick=false,poles=false;
   const sprite=buffer(96,100,2);
+
   function bake() {
     w=canvas.clientWidth;
     h=canvas.clientHeight;
     if(!w||!h)return;
     const dpr=Math.min(2,devicePixelRatio);
+    // ResizeObserver also fires on first display. Keep the painted layers
+    // when only the runners, gap or pace have changed.
+    const key=[w,h,dpr,info.mood,info.variant,info.terrain,info.mode].join('/');
+    if (bg && key===sceneKey) return;
+    sceneKey=key;
     canvas.width=Math.round(w*dpr);
     canvas.height=Math.round(h*dpr);
     c.setTransform(dpr,0,0,dpr,0,0);
-    scale=hero?Math.min(w*0.0022,h*0.00245):Math.min(h*0.0045,w*0.00165);
+    scale=hero ? Math.min(w*.0022,h*.00245) : Math.min(h*.00418,w*(w<=680 ? .0028:.00172));
+    const rise={Climb:-.154,Steeps:-.235,Rolling:.015,Descent:.188}[info.terrain] || 0;
+    grade=hero?0:Math.max(-.21,Math.min(.20,rise*h/w));
     bg=buffer(w,h,dpr);
     ground=buffer(w,h,dpr);
+    bank=hero?null:buffer(w,h,dpr);
     landscape(bg.getContext('2d'),w,h,info.mood,hero,info.variant);
+    if (info.mode==='camp') shelter(bg.getContext('2d'),w,h,info.mood==='night');
+    if(bank)roadside(bank.getContext('2d'),w,h,info.mood==='night',info.variant);
     trail(ground.getContext('2d'),w,h,info.mood==='night',hero);
   }
+
+  function scrollLayer(layer,pixels) {
+    const scroll=pixels%w;
+    c.drawImage(layer,-scroll,0,w,h);
+    c.drawImage(layer,w-scroll-.5,0,w+.5,h);
+  }
+
+  // This is an illustrative chase camera. Keep a few strides between
+  // runners at small gaps so the player can see a pass happen.
+  function separation(seconds) {
+    if (!seconds) return .38;
+    return -Math.sign(seconds)*(.38 + .22*Math.tanh(Math.abs(seconds)/45) + .40*Math.tanh(Math.abs(seconds)/500));
+  }
+
+  function spacing(progress) {
+    const start=separation(info.gap);
+    if (!move) return start;
+    const end=separation(move.gap);
+    if (info.gap*move.gap>=0) return start+(end-start)*progress;
+    // The camera compresses large gaps. Interpolate each side of the
+    // pass separately so the runners meet when the race clocks do.
+    const pass=info.gap/(info.gap-move.gap);
+    return progress<pass ? start*(1-progress/pass) : end*(progress-pass)/(1-pass);
+  }
+
   function draw(now) {
     frame=0;
     if(!active||!w||!h||document.hidden)return;
-    if(!motion.matches && now-prev<30) { frame=requestAnimationFrame(draw); return; }
-    const dt=Math.min(0.05,(now-prev)*0.001);
+    if(!motion.matches && now-prev<21) { frame=requestAnimationFrame(draw); return; }
+    const dt=motion.matches ? 0 : Math.max(0,Math.min(.055,(now-prev)*.001));
     prev=now;
     const t=motion.matches?0:now/1000;
     const night=info.mood==='night';
+    const z=move?Math.min(1,Math.max(0,(now-move.start)/move.duration)):0;
+    const ease=z*z*(3-2*z);
+    const burst=Math.sin(z*Math.PI);
+    c.save();
+    if (move) {
+      // Push in on the chase. Zoom about the runners' feet, leaving the
+      // camera in its normal position on both sides of the handoff.
+      const zoom=1+burst*(move.kick ? .16 : .085);
+      c.translate(w*.56*(1-zoom),h*.73*(1-zoom));
+      c.scale(zoom,zoom);
+    }
     c.drawImage(bg,0,0,w,h);
     if(!night) {
       for(let i=0;i<5;i++){
-        const x=w*(0.53+i*0.026+0.022*Math.sin(t*0.19+i*0.2));
-        const y=h*(0.29-Math.abs(2-i)*0.035+0.01*Math.sin(t+i));
-        const f=h*0.006*Math.cos(t*3.2+i);
-        const dx=Math.min(10,w*0.009);
+        const x=w*(.51+i*.026+.022*Math.sin(t*.19+i*.2));
+        const y=h*(.28-Math.abs(2-i)*.035+.01*Math.sin(t+i));
+        const f=h*.006*Math.cos(t*3.2+i);
+        const dx=Math.min(10,w*.009);
         polygon(c,'#342c2e',x-dx,y-f,x-2,y-1.3,x,y,x+2,y-1.3,x+dx,y-f,x,y+1.5);
       }
     }
-    const z=move?Math.min(1,Math.max(0,(now-move.start)/move.duration)):0;
-    const ease=z*z*(3-2*z);
-    const gap=move?info.gap+(move.gap-info.gap)*ease:info.gap;
-    const speed=motion.matches?0:hero?0.92:move?([1.05,1.5,2.05][move.pace]+(move.kick?0.55:0)):0.64;
-    distance+=dt*speed;
-    const scroll=(distance*122*scale)%w;
-    c.drawImage(ground,-scroll,0,w,h);
-    c.drawImage(ground,w-scroll-0.5,0,w+0.5,h);
-    function person(x,sz,phase,ghost) {
-      const y=h*(ghost?0.825:0.847);
-      oval(c,'#03101a88',x,y,sz*27,sz*2.6);
-      if(night) {
-        const g=c.createLinearGradient(x,0,x+sz*130,0);
-        g.addColorStop(0,'#ffffd998');
-        g.addColorStop(1,'#fcf0c800');
-        polygon(c,g,x+sz*14,y-sz*83,x+sz*142,y-sz*91,x+sz*142,y+sz*10);
-      }
+    const stridePace=move?.pace ?? pace;
+    const boost=move?.kick ?? kick;
+    // Trail pixels per second in runner space. A walk and a run have
+    // different stride lengths, so their foot plants follow the ground.
+    const stopped=info.mode==='camp' || info.mode==='finish';
+    const speed=stopped ? 0 : hero?117:[50,104,148][stridePace]*(1+burst*(boost ? .95:.52));
+    const travel=dt*speed;
+    distance+=travel;
+    const foot=phase<.5;
+    phase=(phase+travel/(stridePace===0?60:112))%1;
+    if (move && foot!==(phase<.5)) move.onStep();
+    ghostPhase=(ghostPhase+travel/101)%1;
+    const mobile=w<=680;
+    const center=w*(mobile ? .68:.555);
+    const dx=spacing(ease)*w*(mobile ? .232:.185);
+    const x=hero?w*(mobile ? .53:.65):center-dx*.38;
+    const ghostX=hero?x+w*.16:x+dx;
+    const baseline=(x,lane=0)=>h*(.847-lane*.026)+grade*(x-w*.52);
+    c.save();
+    c.transform(1,grade,0,1,0,-grade*w*.52);
+    if(bank && !stopped)scrollLayer(bank,distance*scale*.39);
+    if(!hero) {
+      c.fillStyle=night?'#051427':'#092224';
+      c.fillRect(0,h*.93,w,h*.24);
+    }
+    scrollLayer(ground,distance*scale);
+    c.restore();
+    if (info.mode==='finish') finishGate(c,w,h,center);
+    if (move && !motion.matches) {
+      const flagX=w*(1.08-1.22*ease);
+      marker(c,flagX,baseline(flagX,1),scale*.85,night,info.last);
+    }
+    function person(x,sz,f,ghost) {
+      const y=baseline(x,ghost?1:0);
+      const p=ghost?1:stridePace;
+      c.save();
+      c.translate(x,y);
+      c.rotate(Math.atan(grade)*.65);
+      oval(c,'#03101a8c',0,0,sz*26,sz*2.2);
+      if(night) drawBeam(c,0,0,sz,p);
+      if(!ghost && boost) streaks(c,0,0,sz,t,burst);
       if(ghost) {
         const a=sprite.getContext('2d');
         a.clearRect(0,0,96,100);
         a.save();
         a.translate(47,92);
-        stride(a,phase,true,night);
+        stride(a,f,true,night,1,false,info.mode==='camp');
         a.restore();
-        c.save();
-        c.globalAlpha=0.66;
-        c.drawImage(sprite,x-47*sz,y-92*sz,96*sz,100*sz);
-        c.globalAlpha=0.12;
-        c.drawImage(sprite,x-55*sz,y-92*sz,96*sz,100*sz);
-        c.restore();
+        c.globalAlpha=.7;
+        c.drawImage(sprite,-47*sz,-92*sz,96*sz,100*sz);
+        c.globalAlpha=.13;
+        c.drawImage(sprite,-55*sz,-92*sz,96*sz,100*sz);
       } else {
         c.save();
-        c.translate(x,y);
         c.scale(sz,sz);
-        stride(c,phase,false,night);
+        stride(c,f,false,night,p,poles,info.mode==='camp');
         c.restore();
       }
-      if(!ghost && (hero || move)) {
-        for(let i=0;i<23;i++){
-          const f=(distance*2+i*0.382)%1;
+      if (!ghost && (hero || move || p===2)) {
+        for(let i=0;i<(move || hero ? 23 : 8);i++){
+          const f=(distance/64+i*.382)%1;
           c.globalAlpha=1-f;
-          oval(c,move?.kick?'#abfff1':'#ffd694',x-sz*(10+(40+i*2)*f),y-sz*(3+i%5*4)*Math.sin(f*Math.PI),sz*(i%4*0.5+0.3));
+          oval(c,boost?'#abfff1':'#ffd694',-sz*(10+(40+i*2)*f),-sz*(3+i%5*4)*Math.sin(f*Math.PI),sz*(i%4*.5+.3));
         }
-        c.globalAlpha=1;
       }
+      c.restore();
     }
-    const mobile=w<650;
-    const x=w*(hero?(mobile?0.53:0.65):(mobile?0.54:0.59));
-    const offset=-0.6*Math.tanh(gap/480)-0.4*Math.tanh(gap/35);
-    const ghostX=hero?x+w*0.16:x+w*(gap===0?0.09:offset*0.16);
-    person(ghostX,scale*0.87,(distance*1.39+0.43)%1,true);
-    person(x,scale,(distance*1.39+0.12)%1,false);
+    const resting=info.mode==='camp';
+    const finish=info.mode==='finish';
+    person(ghostX,scale*.87,resting ? t*.3 : finish ? .33 : ghostPhase,true);
+    person(x,scale,resting ? t*.38 : finish ? .94 : phase,false);
+    c.restore();
     if (!motion.matches) frame=requestAnimationFrame(draw);
   }
+
   function refresh() {
     cancelAnimationFrame(frame);
     if(active) { bake(); draw(performance.now()+31); }
@@ -390,7 +613,16 @@ export function createScene(canvas,hero=false) {
       if(next)info=next;
       refresh();
     },
-    run(gap,kick,duration,pace) { move={start:performance.now(),duration,gap,kick,pace}; },
-    hide() { active=false; cancelAnimationFrame(frame); bg=ground=null; }
+    preview(p,charged,hasPoles) {
+      pace=p ?? 1;
+      kick=charged;
+      poles=hasPoles;
+      if (active && motion.matches) draw(performance.now());
+    },
+    run(gap,kick,duration,pace,onStep) {
+      move={start:performance.now(),duration,gap,kick,pace,onStep};
+      return move.start;
+    },
+    hide() { active=false; cancelAnimationFrame(frame); bg=ground=bank=null; }
   };
 }

@@ -11,7 +11,7 @@ import { QUESTIONS, groupedQuestions, getQuestion } from './lib/faq.js';
 
 // ─────────── Version ───────────
 
-const APP_VERSION = '0.11';
+const APP_VERSION = '0.12';
 let chase;
 
 // ─────────── Race catalog ───────────

@@ -1,5 +1,8 @@
 // Single-colour marks for the deck, equipment and controls.
 const paths = {
+  hike: 'M14 3a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0M3 21l5-3 1-5 2-6 4 4 4-1M9 13l5 2 1 6M19 8l-2 13M7 6l-2 6',
+  run: 'M17 3a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0M3 16l4 1 3-4 3-6 4 4 4-2M10 13l5 2 3 6M6 9l3-3 4 1',
+  surge: 'M20 4a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0M2 20l6-3 3-4 5-6 3 5 4-1M11 13l6-1 3 6M8 9l3-3 5 1M2 6h5M1 11h4',
   peak: 'M1 20 9 5l4 7 3-5 7 13H1Zm5-9 3 2 2-2m2 1 3 5',
   wing: 'M2 5h20l-2 4-8 1h6l-3 4-6 1h4l-3 4H8Z',
   steps: 'M2 21V9h6v4h5v4h5v4M11 4h9v9M20 4l-9 9',

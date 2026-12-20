@@ -32,9 +32,11 @@ npx http-server -p 8765
 
 ## Game controls
 
+![The closing climb in Six Miles to Go, with the next downhill sign and the four-card hand](../../media/six-miles.png)
+
 **Coach** remembers your decisions and gives text tips as you choose moves. On later runs, the coach compares your time at loop boundaries with your best saved run. Tap the portrait to mute tips. You can also ask the coach directly when you want advice. The preference stays in this browser, independent of game saves and sound.
 
-Use the buttons or choose a pace with **A / S / D**, a card with **1–4**, and a kick with **K**. **Space** commits the current leg. The map button opens all 24 splits. Tap a forecast to check its arithmetic or the pack to see gear and cards still to draw. The game follows the browser's reduced-motion setting and starts with sound off.
+Use the buttons or choose a pace with **A / S / D**, a card with **1–4**, and a kick with **K**. **Space** commits the current leg. The map button opens all 24 splits. Tap **Leg forecast** to check the calculation step by step or the pack to see gear and cards still to draw. The runner previews the stride for the current pace and Kick in real time. The game follows the browser's reduced-motion setting and starts with sound off.
 
 Each card shows its payoff at the selected pace. A match earns one spark if there’s room and a miss saves one minute. On future legs, rewards that depend on unknown choices or resources are shown as conditional. Choose **Save** above your hand to reserve the selected card for the next hill and start planning there.
 
@@ -42,13 +44,17 @@ Look at upcoming hills to compare Surge energy costs and Kick time savings. The 
 
 ### Planning and practice
 
-Tap the elevation profile to plan up to four consecutive legs, starting with the current leg and continuing across loop boundaries. Pin a pace, any held card, Kick and gear use in any order. Move a reserved card by tapping it on another leg, use **Release** to free the card or **Clear** to empty the whole leg. Only committing the current leg changes the race.
+Tap the trail sign to scout the next hill, or choose **Plan** beside the elevation profile. The gold hill marks your current leg. Scouting changes the terrain and controls while keeping the race clocks in place. Plan up to four consecutive legs, including this one, across loop boundaries. Press **P** to toggle the plan or **Escape** to close it and keep your pins.
+
+Pin a pace, held card, Kick or gear use in any order. Drag a card’s illustration to an editable hill, or tap the hill and then the card. To move a reservation, choose the same card on another hill. **Release** frees the card. **Clear** empties that leg. Only committing the current leg changes the race.
 
 The planner settles turns without drawing. It shows cumulative gap, energy and sparks until a step needs a missing choice or a move is blocked. A miss is playable. Across camp, the forecast continues only if all possible packs agree on the result. The next wager cannot settle within the remaining planning window.
 
 On a loss, a worker searches the last one to four legs, trying the shortest stretch first. It keeps up to 128 candidates per step using only current split and resource effects before dealing. Each branch plays its own discards and draws. The worker verifies a winning line by replaying the saved decisions, then returns only the first changed leg. The search can miss a comeback. **Try that stretch** opens a separate practice run with a comparison to the original. **Original result** returns to the saved race.
 
 **Six Miles to Go** at the trailhead (or `?six=1`) opens a separate practice run over legs 23 and 24. The starting state is regenerated from deal `2590880579` by playing the fastest legal move on each preceding leg, using Kick whenever the spark meter is full, taking the first offered piece of gear and declining wagers. Ties between equally fast moves favor Hike, then Run, then Surge, then the leftmost card.
+
+At camp, the trail view shows the aid station or completed loop, the last split and wager result. You can open the plan to test the upcoming legs. At the finish, review elapsed time, gap, splits and the GPS replay. Full races show medals and the cumulative lead chart. Short practices show the attempted stretch alongside the available comparison and let you expand the full 24-leg chart.
 
 ### Pack trial
 
@@ -104,7 +110,7 @@ The balance report compares the same 2,000 deals under four simple play styles. 
 
 `node tests/trial-balance.mjs 1000` compares four styles and four equipment priorities on 1,000 shared deals without wagers. For sustained browser play, set `PLAY_MINUTES` and optionally `PLAY_START` (zero-based deal index) before running `test:trial`. The pilot checks the split, game clock and restored pack on each leg, with different phone, tablet and desktop viewports.
 
-For the optional end-to-end smoke test, start the local server. With Playwright and its Chromium browser installed, run `npm run test:browser -- http://127.0.0.1:8765/`. The script also accepts `PLAYWRIGHT_PATH` pointing at a local Playwright package and `PLAYWRIGHT_CHANNEL` for an installed channel.
+For the optional end-to-end smoke test, start the local server. With Playwright and its Chromium browser installed, run `npm run test:browser -- http://127.0.0.1:8765/`. This covers mouse and touch card reservations, keyboard planning at camp, the muted climb and retry, the full race and the original dashboard. The script also accepts `PLAYWRIGHT_PATH` pointing at a local Playwright package and `PLAYWRIGHT_CHANNEL` for an installed channel.
 
 ## Re-cache map tiles
 

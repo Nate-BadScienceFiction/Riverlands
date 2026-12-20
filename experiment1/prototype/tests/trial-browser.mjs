@@ -91,8 +91,15 @@ async function race(k) {
       await click('card'+t.slot);
       for (const id of t.use) await click('use-'+id);
       if (t.kick) await click('kick');
-      const forecast = await button('math').innerText();
-      assert.ok(forecast.includes(clock(t.split).replace(/^00:/,'')),forecast+' vs '+clock(t.split));
+      const split = clock(t.split).replace(/^00:/,'');
+      const projection = button('math').locator('.t-projection span');
+      if (await projection.isVisible()) {
+        assert.ok((await projection.innerText()).includes(split));
+      }
+      await click('math');
+      const actualSplit = page.locator('#race-dialog .t-pair').filter({has:page.getByText('Your split',{exact:true})}).locator('b');
+      assert.equal(await actualSplit.innerText(),split);
+      await click('close');
       await fits();
       await click('run');
       s = play(course,s,t);

@@ -105,12 +105,16 @@ export function createTrailAudio() {
       case 'start':
         melody(time, [293.66, 392, 587.33], 0.12, 0.25);
         break;
-      case 'run':
-        for (let i = 0; i < 3; i++) {
-          const step = time + i * 0.22;
-          rustle(step, 0.16, i === 1 ? 0.19 : 0.15, i === 1 ? 620 : 820);
-          note(step, 92 + i * 9, 0.11, 0.065);
-        }
+      case 'step':
+        rustle(time, 0.16, 0.16, 720);
+        note(time, 98, 0.11, 0.065);
+        break;
+      case 'kick':
+        rustle(time, 0.47, 0.13, 1600);
+        melody(time, [392, 587.33, 783.99], 0.07, 0.20, 0.085);
+        break;
+      case 'spend':
+        rustle(time, 0.17, 0.14, 2100);
         break;
       case 'gain':
         melody(time, [523.25, 659.25, 783.99], 0.09, 0.22, 0.09);
