@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { course } from './riverlands-fixture.mjs';
 import { MAX_ENERGY, FULL, newRun, preview, play, equip, wager } from '../lib/chase.js';
-import { actionFor, pinLeg, project, retainPins, sixMiles } from '../lib/trail-plan.js';
+import { actionFor, pinLeg, project, retainPins, sixMiles, inspectStep, hillCosts } from '../lib/trail-plan.js';
 import { pack, restore } from '../lib/trail-save.js';
 
 test('pins move by card identity and retain future choices as the hand changes', () => {
@@ -31,6 +31,14 @@ test('pins move by card identity and retain future choices as the hand changes',
   assert.equal(actionFor(next, retained[2]).slot, next.hand.indexOf(second));
   const saved = { ...next, pins: retained };
   assert.deepEqual(restore(course, JSON.parse(JSON.stringify(pack(saved)))), saved);
+});
+
+test('releasing or moving the last choice leaves no empty reservation on arrival', () => {
+  const run = sixMiles(course);
+  const pin = { id: 'attack', from: 22 };
+  assert.deepEqual(pinLeg({23: pin}, 23, {}), {});
+  assert.deepEqual(pinLeg({23: pin}, 22, {id: 'attack'}), {22: {id: 'attack'}});
+  assert.deepEqual(retainPins(run, {23: {from: 22, use: [], kick: false}}), {});
 });
 
 test('four-leg forecast uses engine outcomes without mutation or random draws', () => {
@@ -252,4 +260,44 @@ test('the finish forecast identifies shortfalls and kicks before spending resour
   });
   assert.equal(runFirst[0].turn.sparks, FULL);
   assert.deepEqual(runFirst[1].problems, ['Need 1 energy even with Spare cell +1']);
+});
+
+test('card and pace readouts follow legal funding without promising a future draw', () => {
+  const s = sixMiles(course);
+  const before = structuredClone(s);
+  const [climb,descent] = project(course,s,{
+    22:{p:1,id:'stalk'},23:{p:2,id:'attack',kick:true}
+  });
+  const now = inspectStep(climb);
+  assert.equal(now.paces[2].short,4);
+  assert.deepEqual(now.rewards.attack,{match:false,minutes:1,energy:0,spark:false});
+  assert.deepEqual(now.rewards.stalk,{match:true,minutes:6,energy:0,spark:true});
+  assert.deepEqual(hillCosts(descent),{surge:3,kick:15,base:false});
+  assert.equal(inspectStep(descent).paces[2].short,1);
+  assert.equal(inspectStep(descent).rewards.stalk,undefined);
+  const [early,held] = project(course,s,{22:{p:2,kick:true},23:{id:'attack'}});
+  assert.equal(inspectStep(early).paces[2].short,4);
+  assert.deepEqual(inspectStep(held).rewards,{});
+  assert.equal(hillCosts(held).kick,15);
+  assert.deepEqual(s,before);
+});
+
+test('readouts account for energy cards, caps, Poles, shoes, pre-leg gel and late packets', () => {
+  const s = {...newRun(1,'trial'),energy:0,sparks:3,hand:['snack','bounce','stalk','attack'],
+    gear:['gel','poles','electrolytes'],charges:{gel:1,electrolytes:1}};
+  const inspect = pin=>inspectStep(project(course,s,{0:pin})[0]);
+  assert.equal(inspect({p:1,id:'stalk',use:['electrolytes']}).paces[1].short,1);
+  assert.equal(inspect({p:2,id:'bounce'}).paces[2].short,2);
+  const funded = inspect({p:2,id:'bounce',use:['gel']});
+  assert.equal(funded.paces[2].short,0);
+  assert.equal(funded.rewards.bounce.energy,3);
+  assert.equal(funded.rewards.bounce.spark,false);
+  assert.equal(inspect({p:2,id:'bounce',kick:true}).rewards.bounce.spark,true);
+  s.energy = 5;
+  assert.equal(inspect({p:0,id:'snack'}).rewards.snack.energy,1);
+  assert.equal(inspect({p:0,id:'snack',use:['gel']}).rewards.snack.energy,0);
+  s.gear = ['poles','shoes'];
+  const [,steep,drop] = project(course,s,{0:{p:0,id:'snack'},1:{p:0,id:'bounce'}});
+  assert.equal(hillCosts(steep).surge,4);
+  assert.equal(hillCosts(drop).surge,3);
 });

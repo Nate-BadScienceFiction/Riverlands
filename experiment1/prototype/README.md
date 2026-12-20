@@ -36,6 +36,10 @@ npx http-server -p 8765
 
 Use the buttons or choose a pace with **A / S / D**, a card with **1–4**, and a kick with **K**. **Space** commits the current leg. The map button opens all 24 splits. Tap a forecast to check its arithmetic or the pack to see gear and cards still to draw. The game follows the browser's reduced-motion setting and starts with sound off.
 
+Each card shows its payoff at the selected pace. A match earns one spark if there’s room and a miss saves one minute. On future legs, rewards that depend on unknown choices or resources are shown as conditional. Choose **Save** above your hand to reserve the selected card for the next hill and start planning there.
+
+Look at upcoming hills to compare Surge energy costs and Kick time savings. The controls flag energy and spark shortages. Tap the leg forecast to see the recorded ghost split, game handicap and adjustments from your pace, card, gear, Kick and wager, along with your projected split and resources.
+
 ### Planning and practice
 
 Tap the elevation profile to plan up to four consecutive legs, starting with the current leg and continuing across loop boundaries. Pin a pace, any held card, Kick and gear use in any order. Move a reserved card by tapping it on another leg, use **Release** to free the card or **Clear** to empty the whole leg. Only committing the current leg changes the race.

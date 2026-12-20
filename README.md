@@ -8,9 +8,9 @@
 
 Choose **Six Miles to Go** at the trailhead for a short practice race over the final two legs. Choose **Full race** for a fresh deal or **Daily deal** to play the same challenge as everyone else that day. The daily changes at midnight in Maine.
 
-1. Look at the hills ahead. A hike on a climb rebuilds energy at a smaller time cost than a hike on a descent.
-2. Choose a pace and one card. A match earns its printed reward and one spark. The other three cards stay in your hand. Try hiking with Trail mix, then surging with Breakaway.
-3. Spend three sparks on a kick. Save it for a descent or rolling terrain to get four more minutes. Tap **Leg forecast** to see the arithmetic, then commit.
+1. Look at the hills ahead to see the energy cost of Surge and the time you could save with Kick. A hike on a climb rebuilds energy at a smaller time cost than a hike on a descent.
+2. Choose a pace and one card. Each card shows its payoff for the selected pace, its match condition and match reward. A match earns one spark. A miss still saves one minute. The other three cards stay in your hand.
+3. Spend three sparks on a kick. Save it for a descent or rolling terrain to get four more minutes. Check the controls for energy or spark shortages, then tap **Leg forecast** to compare your split with the ghost before committing.
 4. Stop at camp after every four legs, up to five times, and pick a piece of gear. An optional wager puts six minutes on the line over the next four legs. Choose the **Pack trial** for equipment with limited active slots and supplies that run out.
 5. After leg 24, inspect your lead chart, watch the race unfold on the GPS trace, or try the same deal again. The browser saves progress and best times locally.
 

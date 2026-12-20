@@ -1,4 +1,4 @@
-import { cards, gear, newRun, preview, play, equip, settle, FULL, PACES, trialGear, useProblem } from './chase.js';
+import { cards, gear, newRun, preview, play, equip, settle, FULL, PACES, trialGear, useProblem, funding, pace, kickValue } from './chase.js';
 
 // Run the opening policy against the recording. Deliberately do not special
 // case the hand, finish, or even the number of available plays.
@@ -27,6 +27,9 @@ export function pinLeg(pins, i, pin) {
       const {id,...rest} = held;
       next[key] = rest;
     }
+    // A released reservation must not suppress the default pace on arrival.
+    const {p,id,kick,use} = next[key];
+    if (p==null && !id && !kick && !use?.length) delete next[key];
   }
   return next;
 }
@@ -51,6 +54,42 @@ export function retainPins(s, pins) {
 
 export function actionFor(s, pin) {
   return { p:pin.p, slot:s.hand.indexOf(pin.id), kick:!!pin.kick, use:pin.use || [] };
+}
+
+// An unfinished step can hide the next energy balance without changing
+// the pack. Only fall back to bare terrain across an undecided camp.
+export function hillCosts({leg,state,pack}) {
+  const kit = state || pack || {gear:[]};
+  return { surge:-pace(leg,2,kit).energy, kick:kickValue(leg,kit), base:!state && !pack };
+}
+
+// Compare each alternative using only what the player has already pinned.
+// An early Kick and an unavailable supply cannot fund a hypothetical pace.
+export function inspectStep({leg,state,pin,turn,pack}) {
+  const paces = PACES.map((_,p) => {
+    if (!state) return pace(leg,p,pack || {gear:[]});
+    const action = actionFor(state,pin);
+    const use = action.use.filter(id=>!useProblem(state,leg,p,id));
+    const kick = action.kick && state.sparks===FULL;
+    const {stride,funded} = funding(leg,state,{...action,p,kick,use});
+    return {...stride, short:Math.max(0,-funded)};
+  });
+  const rewards = {};
+  if (state && pin.p!=null) {
+    const use = (pin.use || []).filter(id=>!useProblem(state,leg,pin.p,id));
+    const kick = !!pin.kick && state.sparks===FULL;
+    const action = {p:pin.p,kick,use};
+    const without = funding(leg,state,action);
+    state.hand.forEach((id,slot)=>{
+      if (!id) return; // Reserved earlier. Moving it would change this arrival.
+      const v = funding(leg,state,{...action,slot});
+      rewards[id] = {match:v.match, minutes:v.cardMin, energy:v.funded-without.funded, spark:v.sparks>without.sparks};
+    });
+  } else if (turn) {
+    // Across an unresolved camp only the agreed outcome is known.
+    rewards[turn.id] = {match:turn.match,minutes:turn.cardMin};
+  }
+  return {paces,rewards};
 }
 
 // A four-leg sketch can cross one camp, but never reach the settlement
@@ -83,6 +122,11 @@ export function project(course, run, pins) {
   return course.legs.slice(start,start+4).map((leg,offset) => {
     const i = start + offset, pin = pins[i] || {};
     const step = { i, leg, pin, state, wait, problems:[] };
+    if (!state && Math.floor(i/4)===Math.floor(start/4)) {
+      const previous = course.legs[i-1];
+      step.pack = {gear:run.gear, rules:run.rules,
+        prepared:pins[i-1]?.p===0 && ['Climb','Steeps'].includes(previous.terrain)};
+    }
     if (!state) return step;
     const action = actionFor(state,pin);
     if (camp) {
@@ -118,6 +162,7 @@ export function project(course, run, pins) {
     if (turn && !turn.match) step.miss = cards[pin.id].name+' misses · '+cards[pin.id].hit;
     if (turn?.energy < 0) {
       const cell = turn.kick && state.gear.includes('battery');
+      step.shortfall = {energy:-turn.energy, cell};
       step.problems.push('Need '+(-turn.energy)+' energy'+(cell?' even with Spare cell +1':''));
     }
     if (turn && !step.problems.length) {

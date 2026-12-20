@@ -112,6 +112,9 @@ export function coachLine(course, run, best, action = null) {
 }
 
 export function planRemark(steps, previous = []) {
+  const now = steps[0];
+  if (now?.pin.id==='attack' && now.miss && steps.length>1 && now.state?.last!==0)
+    return 'Breakaway’s a second move. What are you saving it for?';
   for (const step of steps) {
     if (step.pin.id !== 'attack' || step.pin.p !== 2) continue;
     const before = previous.find(v => v.i === step.i && v.pin.id === 'attack');

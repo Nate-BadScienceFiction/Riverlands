@@ -112,15 +112,24 @@ export function newRun(seed, rules = 'classic') {
   return state;
 }
 
-export function pace(leg, p, state) {
-  const [minutes, cost] = paceTable[leg.terrain][p];
+function paceEnergy(leg, p, state) {
+  const changes = {base:paceTable[leg.terrain][p][1]};
   if (state.rules === 'trial') {
-    const poles = state.prepared && state.gear.includes('poles');
-    const shoes = fast(leg) && state.gear.includes('shoes');
-    return { minutes, energy: cost + (p === 2 ? Number(poles) - Number(shoes) : 0) };
+    if (p===2 && state.prepared && state.gear.includes('poles')) changes.poles = 1;
+    if (p===2 && fast(leg) && state.gear.includes('shoes')) changes.shoes = -1;
+  } else {
+    if (p===2 && state.gear.includes('flask')) changes.flask = 1;
+    if (p===1 && state.gear.includes('gel')) changes.gel = 1;
   }
-  const extra = (p === 2 && state.gear.includes('flask')) || (p === 1 && state.gear.includes('gel'));
-  return { minutes, energy: cost + Number(extra) };
+  return changes;
+}
+
+function strideFor(leg, p, changes) {
+  return { minutes:paceTable[leg.terrain][p][0], energy:Object.values(changes).reduce((a,b)=>a+b,0) };
+}
+
+export function pace(leg, p, state) {
+  return strideFor(leg,p,paceEnergy(leg,p,state));
 }
 
 export function kickValue(leg, state) {
@@ -140,6 +149,26 @@ export function handicap(leg, s) {
   return Math.round((leg.split - leg.stopped) * (0.15 + leg.loop * 0.03) - leg.stopped * 0.25) + (leg.night ? 120 : 0);
 }
 
+// Also used for the pace buttons before a card has been chosen. This is
+// resource accounting only. A legal split still requires a full preview.
+export function funding(l, s, { p, slot, kick, use = [] }) {
+  const card = cards[s.hand[slot]];
+  const start = Math.min(MAX_ENERGY, s.energy + (use.includes('gel') ? 3 : 0));
+  const match = card?.matches(l, p, start === s.energy ? s : {...s,energy:start}) ?? false;
+  const changes = paceEnergy(l,p,s);
+  const stride = strideFor(l,p,changes);
+  const lamp = Number(use.includes('lamp'));
+  const battery = Number(!!kick && s.gear.includes('battery'));
+  const reward = match ? card.energy || 0 : 0;
+  const funded = Math.min(MAX_ENERGY, start + stride.energy + lamp + reward + battery);
+  const energy = funded < 0 ? funded : Math.min(MAX_ENERGY, funded + (use.includes('electrolytes') ? 2 : 0));
+  const sparks = Math.min(FULL, (kick ? 0 : s.sparks) + Number(match));
+  if (lamp) changes.lamp = lamp;
+  if (battery) changes.battery = battery;
+  if (reward) changes.card = reward;
+  return {start, stride, match, funded, energy, sparks, changes, cardMin:match ? card.minutes : 1};
+}
+
 export function preview(course, s, action) {
   const l = course.legs[s.history.length];
   const { slot, p, kick, use = [] } = action;
@@ -147,15 +176,7 @@ export function preview(course, s, action) {
       !Number.isInteger(p) || !PACES[p] || (kick && s.sparks !== FULL)) return null;
   if (!Array.isArray(use) || new Set(use).size !== use.length || use.some(id => useProblem(s,l,p,id))) return null;
   const trial = s.rules === 'trial';
-  const card = cards[s.hand[slot]];
-  const start = Math.min(MAX_ENERGY, s.energy + (use.includes('gel') ? 3 : 0));
-  const match = card.matches(l, p, start === s.energy ? s : {...s,energy:start});
-  const stride = pace(l, p, s);
-  const cardMin = match ? card.minutes : 1;
-  const funded = Math.min(MAX_ENERGY, start + stride.energy + Number(use.includes('lamp')) +
-    (match ? card.energy || 0 : 0) + (kick && s.gear.includes('battery') ? 1 : 0));
-  const energy = funded < 0 ? funded : Math.min(MAX_ENERGY, funded + (use.includes('electrolytes') ? 2 : 0));
-  const sparks = Math.min(FULL, (kick ? 0 : s.sparks) + Number(match));
+  const {start, stride, match, funded, energy, sparks, cardMin} = funding(l,s,action);
   const bonus = {};
   for (const id of s.gear) {
     if (trial) {

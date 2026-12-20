@@ -1,12 +1,12 @@
 import { replayPanel, trailProjection } from './trail-replay.js';
 import { leadChart } from './trail-recap.js';
 import { buildCourse, LEGS_PER_LOOP } from './course.js';
-import { cards, kit, trialGear, handicap, newRun, pace, wager, kickValue, preview, play, equip, FULL, PACES } from './chase.js';
+import { cards, kit, trialGear, newRun, wager, preview, play, equip, funding, FULL, MAX_ENERGY, PACES } from './chase.js';
 import { createScene } from './scene.js';
 import { createTrailAudio } from './trail-audio.js';
 import { badge, icon } from './trail-icons.js';
 import { dailySeed, loadGame, saveGame } from './trail-save.js';
-import { sixMiles, project, pinLeg, retainPins, actionFor } from './trail-plan.js';
+import { sixMiles, project, pinLeg, retainPins, actionFor, hillCosts, inspectStep } from './trail-plan.js';
 import { rewind, sameDecision } from './trail-review.js';
 import { askCoach, planRemark, coachEnabled, coachLine, setCoach } from './trail-coach.js';
 
@@ -198,6 +198,10 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   const profiles = course.legs.map(profile);
   const describe = pin => [PACES[pin.p],cards[pin.id]?.name,pin.kick && 'Kick',...(pin.use || []).map(name)].filter(Boolean).join(' · ');
   const resources = t => t.energy+' energy · '+t.sparks+(t.sparks===1?' spark':' sparks');
+  function terrainOffer(step) {
+    const {surge,kick,base} = hillCosts(step);
+    return `<span class="t-offer">${base?'Base · ':''}Surge costs ${surge} energy<br>Kick saves ${kick} min</span>`;
+  }
   function route() {
     const first = Math.min(Math.max(0,position()-1),total-LEGS_PER_LOOP);
     return `<nav class="t-route" aria-label="Elevation · plan up to four legs">
@@ -208,7 +212,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
         const past = i < position();
         return `<button data-do="${step?'hill-'+i:'split-'+i}" class="${past?'past':i===position()?'here':''} ${step?'editable':''} ${flag?'problem':''}"
           aria-label="Leg ${i+1} · ${l.terrain}${l.night?' · night':''} · ${step?'Plan '+label+' '+flag:'Splits'}" ${step?'aria-pressed="'+(i===editing)+'"':''}>
-          <b>${past?'✓ ':''}${i+1}${!past && l.night?' ☾':''} ${flag || (label?'◆':'')}</b>
+          <b>${past?'✓ ':''}${i+1}${!past && l.night?' ☾':''} ${flag==='Miss'?'<i>Miss</i>':flag || (label?'◆':'')}</b>
           ${profiles[i]}<small>${l.terrain}</small></button>`;
       }).join('')}
     </nav>`;
@@ -217,13 +221,15 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   function ribbon() {
     if (!planning && mode !== 'camp') return '';
     return `<div class="t-plan t-wrap" aria-label="Pinned legs">
-      ${steps.map(({i,leg,pin,turn,gap:diff,wait,miss,problems}) => `<button data-do="hill-${i}" aria-pressed="${editing===i}">
+      ${steps.map(({i,leg,pin,turn,gap:diff,wait,miss,problems,shortfall},j) => `<button data-do="hill-${i}" aria-pressed="${editing===i}">
         <b>${i+1} · ${leg.terrain} ${leg.night?'☾':''}</b>
-        <span>${describe(pin) || 'Tap to plan'}</span>
+        ${describe(pin) ? `<span>${describe(pin)}</span>` :
+          `<strong class="t-sketch">${editing===i?'Pick pace':'Plan →'}</strong>${terrainOffer(steps[j])}`}
         ${turn ? `<span class="t-resources">${resources(turn)}</span><strong class="${tone(diff)}">${gap(diff)}</strong>` :
+          shortfall?`<small>${shortfall.energy} energy short${shortfall.cell?' · Cell +1':''}</small>`:
           problems.length?`<small>${problems.join(' · ')}</small>`:
           describe(pin)?`<span>${wait || (pin.p==null?'Pick pace':'Pick card')}</span>`:''}
-        ${miss?'<small>'+miss+'</small>':''}
+        ${miss && (!turn || i!==editing)?'<small>Miss · '+cards[pin.id].hit+'</small>':''}
         ${!turn && !miss && pin.id?'<span>'+cards[pin.id].hit+'</span>':''}
         ${!turn && pin.kick && wait?'<span>3 sparks at start</span>':''}
       </button>`).join('')}
@@ -292,7 +298,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       else if (plan.turn.match)
         remark = 'You marked this hill on leg '+origin+'. '+cards[plan.turn.id].name+' fits quite nicely.';
     }
-    if (!spoken && coaching && !practice) remark = coachLine(course,run,saves.best);
+    if (!spoken && coaching && !practice && !remark) remark = coachLine(course,run,saves.best);
     if (remark) spoken = true;
     const advice = requested?.text || remark;
     return `<div class="t-sideline">
@@ -332,6 +338,26 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       </button>`).join('')}</div>`;
   }
 
+  function cardPayoff(item,reward) {
+    const bonus = (energy,spark) =>
+      (energy?' +'+energy+icon('bolt')+'<em class="trail-sr"> energy</em>':'')+
+      (spark?' +1'+icon('spark')+'<em class="trail-sr"> spark</em>':'');
+    const printed = item.minutes+'m'+bonus(item.energy,true);
+    if (!reward) return `<b>If matched <span>${printed}</span><small>Miss · Save 1 min</small></b>`;
+    if (!reward.match) return `<b class="t-miss">Miss · Save 1 min<small>Match · ${printed}</small></b>`;
+    const capped = reward.energy!=null && item.energy && reward.energy<item.energy;
+    const detail = [capped && 'Energy capped',reward.spark===false && 'Sparks full'].filter(Boolean).join(' · ');
+    return `<b>Save ${reward.minutes} min${bonus(reward.energy,reward.spark)}<small>${detail}</small></b>`;
+  }
+
+  function splitMath(v) {
+    const parts = [[v.match?cards[v.id].name:'Miss',v.cardMin],[PACES[v.p],v.paceMin],
+      ...Object.entries(v.bonus).map(([id,value])=>[name(id),value]),['Kick',v.kickMin],['Wager',v.betMin]];
+    const sum = parts.filter(([,n])=>n).map(([label,n])=>label+' '+signed(n)+'m').join(' · ');
+    const tax = v.handicap>0?'−':'+';
+    return `<span class="t-mods">${sum}</span><span>Handicap ${tax}${short(v.handicap)}</span>`;
+  }
+
   function choices() {
     const row = content.querySelector('.t-board');
     const focus = document.activeElement?.dataset.do;
@@ -349,7 +375,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
         questioned = null;
       } else {
         remark = planRemark(steps,previous);
-        if (remark) questioned = steps.find(v=>v.miss && v.pin.id==='attack' && v.pin.p===2)?.i ?? null;
+        if (remark) questioned = steps.find(v=>v.miss && v.pin.id==='attack')?.i ?? null;
       }
     }
     content.querySelector('.t-map').innerHTML = route() + ribbon();
@@ -357,43 +383,48 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     const {leg:l, state, pin, problems, turn:forecast, miss} = step;
     const s = state || baseRun;
     const action = actionFor(s,pin);
-    const base = l.split + handicap(l,s);
+    const {paces,rewards} = inspectStep(step);
+    const kickCost = hillCosts(step);
     const legal = !!forecast;
     const here = editing === position() && mode === 'race';
     const charge = state && s.sparks === FULL;
-    const next = course.legs[editing+1];
+    const next = steps[editing-position()+1];
     const bet = state && wager(state,forecast);
     const drawn = position() > (practice?.start.history.length || 0) ? run.history.at(-1).slot : null;
     const fits = drawn!=null && steps.find(v=>v.i>position() && v.state && v.pin.p!=null &&
       !steps.some(o=>o.pin.id===run.hand[drawn]) &&
       preview(course,v.state,{...actionFor(v.state,v.pin),slot:drawn})?.match);
+    const ahead = next && hillCosts(next);
     const hint = fits ? 'New · '+cards[run.hand[drawn]].name+' matches your pace on leg '+(fits.i+1) :
-      !next ? 'Finish · '+course.miles.toFixed(2)+' mi' :
-      'Tap a hill to plan · Next '+next.terrain+' · ↑ '+Math.round(next.climb)+' ft' +
-        (next.night ? ' · Night' : '') + (next.stopped>=180 ? ' · Stops '+short(next.stopped) : '');
+      !next ? (editing===total-1 ? 'Finish · '+course.miles.toFixed(2)+' mi' : 'Plan up to four legs') :
+      `<button data-do="hill-${next.i}">Plan ${next.i+1} · ${next.leg.terrain} →</button> ${planning ?
+        '↑ '+Math.round(next.leg.climb)+' ft · Stops '+short(next.leg.stopped) :
+        (ahead.base?'Base · ':'')+'Surge '+ahead.surge+' energy · Kick '+ahead.kick+' min'}`;
     const obstacle = problems.join(' · ') || step.wait || (pin.p==null?'Pick a pace':'Pick a card');
     const energy = state ? s.energy : '?';
     const sparks = state ? s.sparks : '?';
     row.innerHTML = `<div class="t-table">
-        <div class="t-caption"><h2>${planning ? (here?'Now ':'Plan ')+(editing+1)+' · '+l.terrain : 'Choose a pace'}</h2><span>Base ${short(base)}${!state || s.last === null ? '' : ' · Last '+PACES[s.last]}${planning?' <button data-do="clear">Clear</button>':''}</span></div>
+        <div class="t-caption"><h2>${planning ? (here?'Now ':'Plan ')+(editing+1)+' · '+l.terrain : 'Choose a pace'}</h2><span>${!state?(kickCost.base?'Base costs':'Current pack'):s.last===null?'First leg':'Last pace · '+PACES[s.last]}${planning?' <button data-do="clear">Clear</button>':''}</span></div>
         <div class="t-paces">${PACES.map((label,p) => {
-          const v = pace(l,p,s);
-          return `<button data-do="pace${p}" aria-pressed="${p===action.p}">
-            <strong>${label}</strong><span>${v.minutes === 0 ? 'Base' : v.minutes > 0 ? 'Save '+v.minutes+'m' : 'Add '+(-v.minutes)+'m'}
+          const v = paces[p];
+          return `<button data-do="pace${p}" class="${v.short?'t-short':''}" aria-pressed="${p===action.p}">
+            <strong>${label}${v.short?`<small>${v.short} energy short</small>`:''}</strong><span>${v.minutes === 0 ? 'Base' : v.minutes > 0 ? 'Save '+v.minutes+'m' : 'Add '+(-v.minutes)+'m'}
             <b class="${tone(v.energy)}">${signed(v.energy)}${icon('bolt')}</b></span></button>`;
         }).join('')}</div>
-        <div class="t-caption"><h2>Play a card</h2><span>${planning && pin.id?
-          '<button data-do="release">Release '+cards[pin.id].name+'</button>':'Match earns 1 spark · Miss saves 1 min'}</span></div>
+        <div class="t-caption"><h2>Play a card</h2><span>${pin.id && next && !next.pin.id ?
+          `<button data-do="hold">Save ${cards[pin.id].name} for ${next.i+1} →</button>`:''}
+          ${planning && pin.id?'<button data-do="release">Release</button>':!pin.id?'Match earns 1 spark · Miss saves 1 min':''}</span></div>
         <div class="t-hand">${run.hand.map((id,slot) => {
           const item = cards[id];
-          const hit = state && action.p != null && preview(course,{...s,hand:run.hand},{slot,p:action.p,use:action.use})?.match;
+          const reward = rewards[id];
+          const hit = reward?.match;
           const reserved = steps.find(o => o.i!==editing && o.pin.id===id);
           const fresh = !reserved && drawn===slot;
           return `<button data-do="card${slot}" class="t-card ${hit?'hit':''}" aria-pressed="${action.slot===slot}">
             ${art(item)}<span class="t-key">${slot+1}</span>
-            ${reserved ? '<span class="t-match t-pin">Move '+(reserved.i+1)+'</span>' : hit ? '<span class="t-match">'+icon('spark')+'Match</span>' : ''}
+            ${reserved ? '<span class="t-match t-pin">On '+(reserved.i+1)+'</span>' : hit ? '<span class="t-match">'+icon('spark')+'Match</span>' : ''}
             <strong>${item.name}${fresh?'<i class="t-new">New</i>':''}</strong><span>${item.hit}</span>
-            <b>Save ${item.minutes} min${item.energy ? ' &nbsp; +'+item.energy+icon('bolt') : ''}</b>
+            ${cardPayoff(item,reward)}
           </button>`;
         }).join('')}</div>
         ${controls(s,pin,l)}
@@ -404,25 +435,25 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       </div>
       <aside class="t-move">
         <div class="t-caption"><h2>${icon('bolt')} Energy</h2>
-          <strong>${energy}${forecast ? ' → '+forecast.energy : ''} / 9</strong></div>
-        <div class="t-meter" aria-hidden="true">${Array.from({length:9},(_,i) =>
+          <strong>${energy}${forecast ? ' → '+forecast.energy : ''} / ${MAX_ENERGY}</strong></div>
+        <div class="t-meter" aria-hidden="true">${Array.from({length:MAX_ENERGY},(_,i) =>
           `<i class="${i<energy ? 'lit' : ''} ${forecast && i>=forecast.energy && i<energy ? 'spent' : forecast && i>=energy && i<forecast.energy ? 'recovered' : ''}"></i>`
         ).join('')}</div>
         <div class="t-charger">
           <div><small>Sparks ${sparks}${legal?'→'+forecast.sparks:''}</small><span aria-label="${sparks} of 3 sparks">${[0,1,2].map(i =>
             `<i class="${i<sparks?'lit':''}">${icon('spark')}</i>`).join('')}</span></div>
-          <button data-do="kick" class="t-kick" aria-pressed="${action.kick}" ${!charge && !planning && !pin.kick?'disabled':''}>
-            ${action.kick?'✓ ':!charge && planning?'Pin ':''}Kick · ${kickValue(l,s)}m</button>
+          <button data-do="kick" class="t-kick${charge?'':' t-short'}" aria-pressed="${action.kick}" ${!charge && !planning && !pin.kick?'disabled':''}>
+            ${action.kick?'✓ ':!charge && planning?'Pin ':''}Kick · ${kickCost.kick}m
+            ${charge?'':`<small>${state ? (FULL-s.sparks)+' spark'+(s.sparks===FULL-1?'':'s')+' short':'Needs 3 sparks'}</small>`}</button>
         </div>
         <button class="t-gear-link" data-do="pack">${icon('pack')} Gear · ${s.gear.length}
           <i>${s.gear.map(id=>icon(kit(s)[id].icon)).join('') || 'First pick after leg 4'}</i> ›</button>
         <button class="t-forecast" data-do="math"><small>Leg ${editing+1} forecast <i>ⓘ</i></small>
           ${legal?`<strong class="${tone(forecast.saved)}">${delta(forecast.saved)}</strong>
-            <span class="t-mods">${[forecast.match?'Match':'Miss · 1m',forecast.gearMin && 'Gear '+forecast.gearMin+'m',
-              forecast.kickMin && 'Kick '+forecast.kickMin+'m',forecast.betMin && 'Wager '+signed(forecast.betMin)+'m'].filter(Boolean).join(' · ')}</span>
+            ${splitMath(forecast)}
             <span>Split ${short(forecast.split)} · ${gap(step.gap)}</span>`:
             `<strong class="${problems.length?'t-minus':''}">${obstacle}</strong>`}
-          ${miss?`<span class="t-card-condition">${miss}</span>`:''}
+          ${miss && !legal?`<span class="t-card-condition">${miss}</span>`:''}
         </button>
         ${here?`<button class="t-primary" data-do="run" ${legal?'':'disabled'}>${PACES[action.p] || 'Play'} · Leg ${position()+1} ${icon('right')}</button>`:
           `<button class="t-primary" data-do="back-plan">${mode==='camp'?'Back to camp':'Back to leg '+(position()+1)}</button>`}
@@ -649,13 +680,13 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       <h3>1 · Set your pace</h3>
       <p>Your base time includes a game handicap. Beat the ghost by saving more than that difference. Hike to refill energy, Run at base pace or Surge to gain time. Hiking costs less time on climbs. A surge is cheaper on rolling ground and descents.</p>
       <h3>2 · Choose one card</h3>
-      <p>Meet its condition for the printed reward and one spark. A miss still saves one minute. The other three cards stay in your hand. Save Gravity for a descent or hike now to set up Breakaway.</p>
+      <p>Each card shows what it pays at your selected pace. A match saves the printed time and earns a spark if there’s room. A miss still saves one minute. Either way you spend the card. Keep the other three for later hills.</p>
       <h3>3 · Spend three sparks on a kick</h3>
       <p>Switch on Kick to save 7 minutes, or 11 on rolling ground and descents. Your kick spends the sparks first, so a matching card starts the next charge.</p>
       <h3>4 · Check the forecast and run</h3>
-      <p>Tap the forecast for the math. Card energy and the Spare cell can fund your pace immediately. Only the current leg can be played.</p>
+      <p>Check how much your pace, card and gear save against this leg’s handicap. Tap the forecast for the full calculation. Shortages include energy from your selected card and gear, including a charged Kick with Spare cell. You can sketch a blocked move. Only a legal current leg can be played.</p>
       <h3>5 · Plan on the profile</h3>
-      <p>Tap any of the next four numbered hills, including this one. Pin a pace, card, Kick or supply in any order. ◆ marks a choice. Tap a reserved card to move it. Clear empties that leg. The map opens all splits.</p>
+      <p>Tap any of the next four numbered hills, including this one. Compare Surge costs and Kick savings. Base values exclude gear beyond a camp. Pin a pace, card, Kick or supply in any order. ◆ marks a choice. Save a card for the next leg or tap a reserved card to move it. Clear empties that leg. The map opens all splits.</p>
       <p>Read the projected energy, sparks and cumulative gap under each hill. <b>Miss</b> is playable. <b>!</b> means a choice is blocked. Incomplete legs and unresolved camp choices pause the forecast. Other pins stay put as new cards arrive.</p>
       <h3>6 · Choose gear</h3>
       <p>Stop every fourth leg for five picks. In the original race, all gear stays active. In <b>Pack trial</b>, take one piece each time and carry up to three. Swap only at camp. Tap a hill there to test your pack. Charges last the whole race.</p>
@@ -688,7 +719,11 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     if (!v) return popup('Leg '+(editing+1)+' forecast',`<p>${problems.join(' · ') || wait || 'Pick a pace and a card.'}</p>
       <p>${pin.id ? cards[pin.id].hit : ''} ${pin.kick?'Kick spends three sparks before the card pays out.':''}</p>`);
     const cost = n => (n > 0 ? '−' : n < 0 ? '+' : '') + short(n);
+    const labels = {base:PACES[v.p],card:cards[v.id].name};
+    const energy = Object.entries(funding(l,s,action).changes).map(([id,n])=>
+      (labels[id] || name(id))+' '+signed(n));
     popup('Leg '+(editing+1)+' forecast',
+      (v.energy>=0 ? strip('Against the ghost',delta(v.saved)) : strip('Blocked',problems.join(' · '))) +
       strip('Recorded ghost',short(l.split)) +
       strip('Game handicap',cost(-v.handicap)) +
       strip('Base game split',short(l.split + v.handicap)) +
@@ -698,9 +733,12 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
         (action.kick?strip('Kick',cost(v.kickMin*60)):'') +
         (v.betMin?strip('Wager '+(v.betMin>0?'won':'lost'),cost(v.betMin*60)):'') +
         strip('Your split',v.energy<0?'Low energy':short(v.split)) +
-        strip('Energy',s.energy+(v.use.includes('gel')?' → '+v.start+' before':'')+' → '+v.funded+(v.use.includes('electrolytes')?' → '+v.energy+' after':'')) +
+        (v.use.includes('gel')?strip('Gel belt · before',s.energy+' → '+v.start):'') +
+        strip('Energy changes',energy.join(' · ')) +
+        strip('Energy',v.start+' → '+(v.funded<0?(-v.funded)+' short':v.funded)+(v.funded===MAX_ENERGY?' (max)':'')) +
+        (v.use.includes('electrolytes')?strip('Packet · after',v.funded<0?'Run must be affordable':v.funded+' → '+v.energy):'') +
         strip('Sparks',s.sparks+' → '+v.sparks) +
-        (v.kick && s.gear.includes('battery')?strip('Spare cell','+1 energy now · 4 min included in Kick'):'') +
+        (v.kick && s.gear.includes('battery')?strip('Spare cell','4 min included in Kick'):'') +
         (miss?strip('Miss',miss):'') +
       `<p>The game adds ${15+l.loop*3}% of the ghost’s moving time and subtracts a quarter of its low-speed time. Night legs add two minutes. The percentage rises from 18% to 21% to 24% across the loops.</p>`);
   }
@@ -866,6 +904,13 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       choices();
     }
     if (what==='clear') edit({});
+    if (what==='hold') {
+      const id = selected().id;
+      planning = true;
+      editing++;
+      edit({...selected(),id});
+      content.querySelector('[data-do="hill-'+editing+'"]').focus({preventScroll:true});
+    }
     if (what==='release') {
       const {id,...rest} = selected();
       edit(rest);

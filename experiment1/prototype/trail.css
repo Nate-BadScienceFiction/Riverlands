@@ -162,6 +162,18 @@ body:has(.trail.active) .about-btn { display:none; }
 .t-card > span:not(.t-stamp,.t-key,.t-match) { font-weight:550; min-height:27px; padding:0 2px 5px; }
 .t-card > b { font-size:14px; padding:8px 0; margin-top:auto; border-top:1px solid #17303033; width:90%; }
 .t-card.hit > b { color:#09594a; }
+.t-table .t-card > b { padding:5px 0; line-height:1.25; }
+.t-table .t-card > b small { display:block; min-height:1.25em; color:#435453; font-size:12px; font-weight:600; }
+.t-table .t-card .t-miss { color:#8b321e; }
+.t-table .t-card > b svg { width:1em; height:1em; vertical-align:-.15em; }
+.t-table .t-card > b span { white-space:nowrap; }
+.t-paces .t-short small,.t-charger .t-short small {
+  display:block; color:var(--red); font-size:12px; text-transform:none; letter-spacing:0; font-weight:650;
+}
+.t-paces .t-short strong { text-align:left; }
+.trail .t-charger .t-short { background:#193738; color:var(--paper); border:1px dashed #94b2a8; opacity:1; padding-block:4px; }
+.trail .t-charger .t-short[aria-pressed=true] { outline-color:var(--red); }
+.trail .t-hint button { padding:4px 0; border:0; color:var(--mint); text-decoration:underline; text-underline-offset:3px; }
 .t-card > b svg { width:1em; }
 .t-stamp { width:100%; height:clamp(54px,8.6vh,106px); border-radius:7px 7px 3px 3px; overflow:hidden;
   background:#ef995b; color:#783d31; position:relative; display:grid; place-items:center; }
@@ -301,6 +313,12 @@ body:has(#race-dialog[open]) { overflow:hidden; }
 .t-replay p:last-child { margin:20px 0 0; font-size:13px; }
 
 /* Compact laptop and touch layouts */
+@media(min-width:901px) and (max-height:820px) {
+  .t-race:has(.t-plan) .t-board { padding-block:14px; }
+  .t-race:has(.t-plan) .t-paces { margin-bottom:12px; }
+  .t-race:has(.t-plan) .t-sideline { margin-top:10px; }
+  .t-race:has(.t-plan) .t-stamp { height:clamp(44px,7vh,56px); }
+}
 @media(max-width:1100px){
   .t-logo em { display:none; }
   .t-hand,.t-paces { gap:10px; }
@@ -480,6 +498,7 @@ body:has(#race-dialog[open]) { overflow:hidden; }
 .trail .t-route .editable { color:var(--mint); }
 .trail .t-route .here { color:var(--gold); }
 .t-route b { display:block; font:700 12px var(--number); }
+.t-route b i { font-style:normal; }
 .t-route button[aria-pressed=true] { background-color:#30645c55; box-shadow:inset 0 -3px currentColor; }
 .t-route .problem b,.t-plan small { color:var(--red); }
 .t-plan,.t-supplies { display:flex; gap:8px; margin-top:10px; }
@@ -491,6 +510,12 @@ body:has(#race-dialog[open]) { overflow:hidden; }
 .t-plan span,.t-plan small { grid-column:1/-1; font-size:12px; font-weight:500; }
 .t-plan b { color:var(--gold); }
 .t-plan strong { grid-area:1/2; font-family:var(--number); }
+.t-plan .t-sketch { color:var(--mint); font-family:inherit; }
+.trail .t-plan button:has(.t-sketch):not([aria-pressed=true]) {
+  background:linear-gradient(110deg,#143d39,#102e30); border:1px dashed #6baf9e;
+}
+.trail .t-plan button:hover { border-color:var(--mint); }
+.t-plan .t-offer { color:#d7e7db; }
 .trail .t-plan button[aria-pressed=true],.trail .t-supplies button[aria-pressed=true] { border-color:var(--gold); background:#393e2b; }
 .t-supplies { flex-wrap:wrap; align-items:center; }
 .t-supplies small { display:block; color:var(--mint); font-size:12px; }
@@ -529,13 +554,35 @@ body:has(#race-dialog[open]) { overflow:hidden; }
 @media(max-width:1100px){
   .t-plan strong { grid-area:auto; }
   .trail .t-plan button { display:flex; flex-direction:column; }
+  .t-paces .t-short small { font-size:11px; }
+  .t-table .t-paces button { padding-inline:6px; }
+  .t-table .t-paces strong { font-size:15px; }
+  .t-table .t-paces button span { font-size:12px; }
+  .t-table .t-card > b { font-size:13px; }
+  .t-table .t-card > b small { font-size:11px; }
 }
 @media(max-width:650px){
   .t-stage:has(.t-plan) { --scene:118px; }
+  .t-table .t-paces button { padding:3px 2px; }
+  .t-table .t-paces strong { font-size:14px; text-align:center; }
+  .t-table .t-paces .t-short small { font-size:10px; line-height:1.1; }
+  .t-table .t-paces button span { font-size:11px; }
+  .t-table .t-card > b { font-size:11px; white-space:normal; padding:2px 0; }
+  .t-table .t-card > b small { font-size:10px; }
+  .t-route b i { font-size:0; }
+  .t-route b i::after { content:'×'; font:800 12px/10px var(--number); }
+  .t-table .t-caption button[data-do=hold] { color:var(--mint); }
+  .t-charger .t-short small { font-size:10px; }
+  .trail .t-hint button { display:inline; flex-shrink:1; text-align:left; }
+  .t-table .t-hint { flex-wrap:wrap; column-gap:5px; row-gap:0; }
+  .t-plan button:has(.t-sketch) { position:relative; }
+  .t-plan button .t-sketch { position:absolute; right:6px; top:5px; }
+  .t-plan .t-offer { padding-top:2px; }
+  .t-table .t-new { display:inline; }
   .t-plan { gap:4px; margin-top:6px; }
   .trail .t-plan button { font-size:11px; padding:5px; overflow-wrap:anywhere; }
   .t-plan span,.t-plan small { font-size:11px; }
-  .t-route b { font-size:10px; }
+  .t-route b { font-size:10px; white-space:nowrap; letter-spacing:-.04em; }
   .t-plan strong { white-space:normal; }
   .t-charger small { font-size:9px; }
   .t-charger .t-kick { font-size:11px; padding:5px; }
@@ -543,7 +590,7 @@ body:has(#race-dialog[open]) { overflow:hidden; }
   .t-plan:has(button:nth-child(3)) button:not([aria-pressed=true]) { display:grid; grid-template-columns:auto 1fr; align-items:start; }
   .t-plan:has(button:nth-child(3)) button:not([aria-pressed=true]) strong { grid-row:1; grid-column:2; text-align:right; font-size:10px; }
   .t-plan button[aria-pressed=false] > span:not(.t-resources):nth-of-type(n+2) { display:none; }
-  .t-plan button[aria-pressed=false] > small { max-height:1.4em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+  .t-plan button[aria-pressed=false] > small { max-width:100%; }
   .t-plan button { min-width:0; }
   .t-camp-pick h2 { font-size:24px; }
   .t-camp .t-camp-pick .t-card { min-height:78px; }
@@ -561,10 +608,13 @@ body:has(#race-dialog[open]) { overflow:hidden; }
 @media(max-width:650px) and (max-height:820px){
   .t-race:has(.t-plan) { --scene:108px; }
   .t-race .t-board { gap:8px; padding:7px 0; }
+  .t-race .t-plan button { line-height:1.25; }
+  .t-race .t-plan button span,.t-race .t-plan button small { line-height:1.25; }
   .t-race .t-caption button { padding:3px; }
   .t-race .t-sideline { margin-top:7px; }
   .t-race .t-plan:has(> button:only-child) { display:none; }
   .t-race .t-move { padding:8px; column-gap:10px; }
+  .t-race .t-move .t-forecast { line-height:1.24; }
   .t-race .t-move .t-forecast strong { font-size:14px; }
   .t-race .t-move .t-primary { font-size:13px; gap:4px; padding-inline:2px; }
   .t-race .t-charger .t-kick { font-size:11px; padding:5px 3px; }
@@ -573,6 +623,14 @@ body:has(#race-dialog[open]) { overflow:hidden; }
 }
 @media(max-width:365px) {
   .t-race .t-kicker { font-size:9px; }
+  .t-route b { font-size:9px; }
+  .t-plan button .t-sketch { position:static; }
+  .t-race .t-table .t-card > b { font-size:10px; }
+  .t-table .t-caption button[data-do=hold] { padding-inline:2px; }
+  .t-race .t-table .t-caption:has([data-do=hold]) h2 { font-size:12px; }
+  .t-table .t-card > b small { font-size:9px; }
+  .t-plan button .t-sketch { font-size:9px; right:4px; }
+  .t-charger .t-short small { font-size:9px; }
   .t-race .t-plan strong { font-size:10px; }
   .t-race .t-paces { gap:4px; }
   .t-race .t-gear-link { font-size:11px; }

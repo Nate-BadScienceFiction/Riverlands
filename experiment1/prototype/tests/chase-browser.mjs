@@ -177,6 +177,12 @@ try {
   await legNumber(phone, 2);
   await phoneCoach.waitFor();
   assert.doesNotMatch(await phoneCoach.innerText(), /You got this!/);
+  await phone.goto(new URL('?six=1',base).href);
+  await legNumber(phone,23);
+  await click(phone,'card1');
+  assert.match(await phoneCoach.innerText(),/Breakaway’s a second move/);
+  await click(phone,'hold');
+  assert.equal(await phoneCoach.isVisible(),false);
   await phone.context().close();
   console.log('Phone viewport and leg interaction passed.');
 
@@ -195,6 +201,25 @@ try {
   await legNumber(hill,23);
   assert.equal(await hill.locator('.t-coach').isVisible(),false);
   assert.match(await button(hill,'math').innerText(),/Gain 02:19/);
+  assert.match(await button(hill,'math').innerText(),/Pursuit \+6m · Headlamp \+4m[\s\S]*Handicap −07:41/);
+  await click(hill,'math');
+  assert.match(await hill.locator('#race-dialog').innerText(),/Run −1 · Gel belt \+1/);
+  await click(hill,'close');
+  assert.match(await button(hill,'pace2').innerText(),/4 energy short/);
+  assert.match(await button(hill,'kick').innerText(),/1 spark short/);
+  assert.match(await hill.locator('.t-plan').innerText(),/Surge costs 3 energy[\s\S]*Kick saves 15 min/);
+  assert.match(await button(hill,'card1').innerText(),/Miss · Save 1 min[\s\S]*Match · 8m/);
+  await click(hill,'card1');
+  assert.match(await button(hill,'math').innerText(),/Lose 02:41/);
+  await click(hill,'hold');
+  assert.equal(await button(hill,'card1').getAttribute('aria-pressed'),'true');
+  assert.match(await button(hill,'kick').innerText(),/15m/);
+  assert.match(await button(hill,'math').innerText(),/Complete leg 23/);
+  await click(hill,'release');
+  await click(hill,'back-plan');
+  assert.equal(await button(hill,'run').isDisabled(),true);
+  await click(hill,'card2');
+  assert.equal(await hill.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await click(hill,'run');
   await legNumber(hill,24);
   await click(hill,'card0');
@@ -213,6 +238,8 @@ try {
   await hill.keyboard.press('Space');
   await legNumber(hill,23);
   await click(hill,'back-plan');
+  assert.match(await hill.locator('.t-plan').innerText(),/1 energy short · Cell \+1[\s\S]*Miss · Surge after a hike/);
+  assert.ok(await hill.locator('.t-plan small').evaluateAll(lines => lines.every(el => el.scrollWidth<=el.clientWidth)));
   await click(hill,'pace0');
   assert.match(await hill.locator('.t-plan').innerText(),/13:31 ahead/);
   await click(hill,'run');
