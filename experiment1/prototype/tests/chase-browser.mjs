@@ -3,6 +3,11 @@
 // PLAYWRIGHT_PATH and PLAYWRIGHT_CHANNEL can select a local installation.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { course } from './riverlands-fixture.mjs';
+import { sixMiles } from '../lib/trail-plan.js';
+import { play } from '../lib/chase.js';
+import { pack } from '../lib/trail-save.js';
+import { rewind } from '../lib/trail-review.js';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
@@ -29,9 +34,10 @@ async function newPage(viewport) {
   return page;
 }
 
-const button = (page, name) => page.locator(`[data-do="${name}"]`).first();
+const button = (page, name) => page.locator(`[data-do="${name}"]:visible`).first();
 const click = (page, name) => button(page, name).click();
 const legTicker = page => page.locator('.t-leg .t-kicker');
+const records = page => page.evaluate(()=>localStorage.getItem('riverlands:ghost:v1'));
 const legNumber = async (page, n) => {
   await page.getByText(new RegExp(`Leg ${String(n).padStart(2, '0')} / 24`)).waitFor();
   assert.match(await legTicker(page).innerText(), new RegExp(`Leg ${String(n).padStart(2, '0')} / 24`, 'i'));
@@ -173,6 +179,92 @@ try {
   assert.doesNotMatch(await phoneCoach.innerText(), /You got this!/);
   await phone.context().close();
   console.log('Phone viewport and leg interaction passed.');
+
+  const hill = await newPage({width:360,height:740});
+  const climb = sixMiles(course);
+  const descent = play(course,climb,{p:1,slot:2});
+  const loss = play(course,descent,{p:1,slot:0,kick:true});
+  await hill.goto(base.href);
+  await button(hill,'daily').waitFor();
+  await click(hill,'daily');
+  await click(hill,'run');
+  await legNumber(hill,2);
+  await click(hill,'coach');
+  const original = await records(hill);
+  await hill.goto(new URL('?six=1',base).href);
+  await legNumber(hill,23);
+  assert.equal(await hill.locator('.t-coach').isVisible(),false);
+  assert.match(await button(hill,'math').innerText(),/Gain 02:19/);
+  await click(hill,'run');
+  await legNumber(hill,24);
+  await click(hill,'card0');
+  await click(hill,'kick');
+  await click(hill,'run');
+  await hill.locator('.t-results').waitFor();
+  assert.match(await hill.locator('.t-leg').innerText(),/00:29 behind/);
+  assert.match(await hill.locator('.t-stretch').innerText(),/1 short/);
+  await click(hill,'retry');
+  await legNumber(hill,23);
+  await click(hill,'hill-23');
+  for (const key of ['d','2','k']) await hill.keyboard.press(key);
+  assert.match(await button(hill,'math').innerText(),/Need 1 energy even with Spare cell/);
+  assert.match(await button(hill,'math').innerText(),/Breakaway misses/);
+  assert.match(await button(hill,'hill-23').innerText(),/!/);
+  await hill.keyboard.press('Space');
+  await legNumber(hill,23);
+  await click(hill,'back-plan');
+  await click(hill,'pace0');
+  assert.match(await hill.locator('.t-plan').innerText(),/13:31 ahead/);
+  await click(hill,'run');
+  await legNumber(hill,24);
+  assert.match(await button(hill,'math').innerText(),/Gain 20:15/);
+  await click(hill,'run');
+  await hill.locator('.t-results').waitFor();
+  assert.match(await hill.locator('.t-stretch').innerText(),/00:29 behind[\s\S]*13:31 ahead/);
+  assert.match(await hill.locator('.t-stretch').innerText(),/03:00 slower here, 14:00 faster at the line/);
+  assert.equal(await records(hill),original);
+  await click(hill,'home');
+  await click(hill,'play');
+  await legNumber(hill,2);
+  assert.equal(await records(hill),original);
+  console.log('Muted Six Miles loss, diagnosis, backward planning, retry, win and active daily preserved.');
+
+  // Seed an actual completed race through the public save format.
+  const stored = {last:pack(loss),best:pack(loss),daily:pack(loss)};
+  await hill.evaluate(data=>localStorage.setItem('riverlands:ghost:v1',JSON.stringify(data)),stored);
+  await hill.goto(base.href);
+  await click(hill,'results');
+  const before = await records(hill);
+  await click(hill,'stretch');
+  await legNumber(hill,23);
+  await click(hill,'pace0');
+  await click(hill,'card2');
+  await click(hill,'run');
+  await legNumber(hill,24);
+  for (const key of ['pace2','card1','kick','run']) await click(hill,key);
+  await hill.locator('.t-results').waitFor();
+  assert.match(await hill.locator('.t-stretch').innerText(),/Original[\s\S]*13:31 ahead/);
+  await click(hill,'original');
+  assert.match(await hill.locator('.t-leg').innerText(),/00:29 behind/);
+  assert.equal(await records(hill),before);
+  console.log('Worker-verified comeback, isolated practice and return to original result passed.');
+
+  stored.last = pack(rewind(course,loss,13));
+  await hill.evaluate(data=>localStorage.setItem('riverlands:ghost:v1',JSON.stringify(data)),stored);
+  await hill.reload();
+  await click(hill,'play');
+  await legNumber(hill,14);
+  await click(hill,'ask');
+  assert.match(await hill.locator('.t-coach').innerText(),/fastest ground/);
+  await click(hill,'ask');
+  assert.match(await hill.locator('.t-coach').innerText(),/4 more minutes/);
+  await click(hill,'ask');
+  assert.equal(await button(hill,'kick').getAttribute('aria-pressed'),'false');
+  await click(hill,'hint-kick');
+  assert.equal(await button(hill,'kick').getAttribute('aria-pressed'),'true');
+  assert.equal(JSON.parse(await records(hill)).last.pins[15].kick,true);
+  await hill.context().close();
+  console.log('Optional hints escalate and pin only on consent.');
 
   const goto = search => page.goto(new URL(search, base).href);
   await goto('?race=riverlands&tab=stop-classification&trace=l3');

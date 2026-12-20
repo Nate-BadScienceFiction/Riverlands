@@ -1,6 +1,6 @@
 // Show the accumulated difference at every leg boundary. The bars are
 // equally spaced game legs, not an elevation profile or a time scale.
-export function leadChart(host, course, run, describe) {
+export function leadChart(host, course, run, describe, initial) {
   let lead = 0;
   const gaps = run.history.map(t => (lead += t.saved));
   const high = Math.max(60, ...gaps), low = Math.min(-60, ...gaps);
@@ -26,11 +26,13 @@ export function leadChart(host, course, run, describe) {
     note.textContent = describe(index,gaps[index]);
   }
   for (const [i,button] of buttons.entries()) {
-    button.onpointerenter = button.onclick = button.onfocus = () => show(i);
+    // A finishing click can leave the pointer resting over a newly drawn
+    // bar. Keep the reviewed stretch selected until the player moves.
+    button.onpointermove = button.onclick = button.onfocus = () => show(i);
     button.onkeydown = e => {
       if (e.key === 'ArrowRight') buttons[i+1]?.focus();
       if (e.key === 'ArrowLeft') buttons[i-1]?.focus();
     };
   }
-  show(fastest);
+  show(initial ?? fastest);
 }

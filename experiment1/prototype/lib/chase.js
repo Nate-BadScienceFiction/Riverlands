@@ -54,6 +54,18 @@ export const gear = {
   timer: { name: 'Split watch', icon: 'watch', text: 'Save 3 min when the ghost stops for 3+ min.' }
 };
 
+export const trialGear = {
+  poles: { ...gear.poles, text: 'Hike a climb or steeps. Surge next leg for 3 extra min and 1 less energy.' },
+  electrolytes: { name:'Electrolytes', icon:'drop', uses:3, timing:'+2 after Run', text:'3 packets. Recover 2 energy after an affordable Run.' },
+  shoes: { ...gear.shoes, text:'Surge on rolling ground or a descent for 3 extra min. Costs 1 more energy.' },
+  gel: { ...gear.gel, uses:2, timing:'+3 before', text:'2 gels. Gain 3 energy before the leg, up to 9.' },
+  lamp: { ...gear.lamp, uses:3, timing:'+1 now · 3m', text:'3 night uses. Save 3 min and gain 1 energy on this leg.' },
+  battery: gear.battery
+};
+
+export const kit = s => s.rules === 'trial' ? trialGear : gear;
+const fast = leg => ['Rolling','Descent'].includes(leg.terrain);
+
 function shuffle(list, state) {
   for (let i = list.length - 1; i > 0; i--) {
     state.random = (Math.imul(state.random, 1664525) + 1013904223) >>> 0;
@@ -77,7 +89,7 @@ const challenges = [
 ];
 
 export function wager(s, forecast) {
-  const n = s.gear.length - (s.offers.length ? 0 : 1);
+  const n = s.bets.length - (s.offers.length ? 0 : 1);
   if (n < 0 || (!s.offers.length && !s.bets[n])) return null;
   const deck = shuffle(challenges.slice(), { random: s.seed ^ 0x49ad2f37 });
   const { goal, target, count, hold } = deck[n];
@@ -88,11 +100,13 @@ export function wager(s, forecast) {
   return { goal, progress, target, minutes, hold, left: 4 - turns.length };
 }
 
-export function newRun(seed) {
+export function newRun(seed, rules = 'classic') {
   const state = {
+    rules,
     seed: seed >>> 0, random: seed >>> 0, seconds: 0, energy: 6, sparks: 0,
     hand: ['summit'], discard: [], gear: [], bets: [], offers: [], last: null, history: []
   };
+  if (rules === 'trial') Object.assign(state, { owned:[], loads:[], prepared:false, charges:{} });
   state.deck = shuffle(Object.keys(cards).filter(id => id !== 'summit'), state);
   state.hand.push(...state.deck.splice(0, 3));
   return state;
@@ -100,29 +114,56 @@ export function newRun(seed) {
 
 export function pace(leg, p, state) {
   const [minutes, cost] = paceTable[leg.terrain][p];
+  if (state.rules === 'trial') {
+    const poles = state.prepared && state.gear.includes('poles');
+    const shoes = fast(leg) && state.gear.includes('shoes');
+    return { minutes, energy: cost + (p === 2 ? Number(poles) - Number(shoes) : 0) };
+  }
   const extra = (p === 2 && state.gear.includes('flask')) || (p === 1 && state.gear.includes('gel'));
   return { minutes, energy: cost + Number(extra) };
 }
 
 export function kickValue(leg, state) {
-  const fast = leg.terrain === 'Descent' || leg.terrain === 'Rolling';
-  return (fast ? 11 : 7) + (state.gear.includes('battery') ? 4 : 0);
+  return (fast(leg) ? 11 : 7) + (state.gear.includes('battery') ? 4 : 0);
+}
+
+export function useProblem(s, leg, p, id) {
+  if (s.rules !== 'trial' || !trialGear[id]?.uses || !s.gear.includes(id)) return 'Outside active pack';
+  if (!s.charges[id]) return 'None left';
+  if (id === 'lamp' && !leg.night) return 'Night only';
+  if (id === 'electrolytes' && p !== 1) return 'Run only';
+  return '';
+}
+
+export function handicap(leg, s) {
+  // The ghost always takes the full recorded split, including all stops.
+  return Math.round((leg.split - leg.stopped) * (0.15 + leg.loop * 0.03) - leg.stopped * 0.25) + (leg.night ? 120 : 0);
 }
 
 export function preview(course, s, action) {
   const l = course.legs[s.history.length];
-  const { slot, p, kick } = action;
+  const { slot, p, kick, use = [] } = action;
   if (!l || s.offers.length || !Number.isInteger(slot) || !s.hand[slot] ||
       !Number.isInteger(p) || !PACES[p] || (kick && s.sparks !== FULL)) return null;
+  if (!Array.isArray(use) || new Set(use).size !== use.length || use.some(id => useProblem(s,l,p,id))) return null;
+  const trial = s.rules === 'trial';
   const card = cards[s.hand[slot]];
-  const match = card.matches(l, p, s);
+  const start = Math.min(MAX_ENERGY, s.energy + (use.includes('gel') ? 3 : 0));
+  const match = card.matches(l, p, start === s.energy ? s : {...s,energy:start});
   const stride = pace(l, p, s);
   const cardMin = match ? card.minutes : 1;
-  const energy = Math.min(MAX_ENERGY, s.energy + stride.energy +
+  const funded = Math.min(MAX_ENERGY, start + stride.energy + Number(use.includes('lamp')) +
     (match ? card.energy || 0 : 0) + (kick && s.gear.includes('battery') ? 1 : 0));
+  const energy = funded < 0 ? funded : Math.min(MAX_ENERGY, funded + (use.includes('electrolytes') ? 2 : 0));
   const sparks = Math.min(FULL, (kick ? 0 : s.sparks) + Number(match));
   const bonus = {};
   for (const id of s.gear) {
+    if (trial) {
+      if (id === 'poles' && s.prepared && p === 2) bonus[id] = 3;
+      if (id === 'shoes' && fast(l) && p === 2) bonus[id] = 3;
+      if (id === 'lamp' && use.includes(id)) bonus[id] = 3;
+      continue;
+    }
     const change = s.last !== null && s.last !== p;
     if (id === 'poles' && p === 0) bonus[id] = 3;
     if (id === 'shoes' && p === 2) bonus[id] = 3;
@@ -136,26 +177,40 @@ export function preview(course, s, action) {
   }
   const gearMin = Object.values(bonus).reduce((a, v) => a + v, 0);
   const kickMin = kick ? kickValue(l, s) : 0;
-  // A game handicap based on the actual moving and low-speed intervals.
-  // The ghost always takes the full recorded split, including all stops.
-  const handicap = Math.round((l.split - l.stopped) * (0.15 + l.loop * 0.03) - l.stopped * 0.25) + (l.night ? 120 : 0);
+  const tax = handicap(l,s);
   const betMin = s.history.length % 4 === 3 ?
     wager(s, { p, energy, sparks, match })?.minutes ?? 0 : 0;
-  const saved = (stride.minutes + cardMin + gearMin + kickMin + betMin) * 60 - handicap;
+  const saved = (stride.minutes + cardMin + gearMin + kickMin + betMin) * 60 - tax;
   return {
+    use: [...use], start, funded,
+    prepared: trial && s.gear.includes('poles') && p === 0 && !fast(l),
     p, slot, kick: !!kick, id: s.hand[slot], match, energy, sparks, gearMin, bonus,
-    paceMin: stride.minutes, kickMin, betMin, cardMin, handicap, saved, split: l.split - saved
+    paceMin: stride.minutes, kickMin, betMin, cardMin, handicap:tax, saved, split: l.split - saved
   };
 }
 
-export function play(course, s, action) {
-  const turn = preview(course, s, action);
+// The planner shares settlement, leaving an empty slot instead of drawing.
+export function settle(s, turn) {
   if (!turn || turn.energy < 0) throw new Error('Unavailable play');
   const next = {
     ...s, seconds: s.seconds + turn.split, last: turn.p,
     energy: turn.energy, sparks: turn.sparks, history: [...s.history, turn],
-    hand: s.hand.slice(), deck: s.deck.slice(), discard: [...s.discard, turn.id]
+    hand: s.hand.slice()
   };
+  next.hand[turn.slot] = null;
+  if (s.rules === 'trial') {
+    next.prepared = turn.prepared;
+    next.charges = {...s.charges};
+    for (const id of turn.use) next.charges[id]--;
+  }
+  return next;
+}
+
+export function play(course, s, action) {
+  const turn = preview(course, s, action);
+  const next = settle(s,turn);
+  next.deck = s.deck.slice();
+  next.discard = [...s.discard, turn.id];
   if (!next.deck.length) {
     next.deck = shuffle(next.discard, next);
     next.discard = [];
@@ -163,6 +218,12 @@ export function play(course, s, action) {
   next.hand[turn.slot] = next.deck.pop();
   const n = next.history.length;
   if (n % 4 === 0 && n < course.legs.length) {
+    if (s.rules === 'trial') {
+      const fixed = n === 4 ? ['poles','electrolytes'] : [];
+      const choices = Object.keys(trialGear).filter(id => !s.owned.includes(id) && !fixed.includes(id));
+      next.offers = [...fixed, ...shuffle(choices,next)].slice(0,3);
+      return next;
+    }
     const rest = course.legs.slice(n);
     const eligible = Object.keys(gear).filter(id => !s.gear.includes(id) &&
       (id !== 'lamp' || rest.some(l => l.night)) &&
@@ -172,8 +233,18 @@ export function play(course, s, action) {
   return next;
 }
 
-export function equip(s, id, accept = false) {
+export function equip(s, id, accept = false, active) {
   if (!s.offers.includes(id)) throw new Error('Gear not offered');
+  if (s.rules === 'trial') {
+    const owned = [...s.owned,id];
+    const gear = active ?? [...s.gear,id].slice(0,3);
+    if (!Array.isArray(gear) || gear.length > 3 || new Set(gear).size !== gear.length ||
+        gear.some(piece => !owned.includes(piece))) throw new Error('Invalid pack');
+    const charges = {...s.charges};
+    if (trialGear[id].uses) charges[id] = trialGear[id].uses;
+    return {...s, owned, charges, gear:[...gear], loads:[...s.loads,[...gear]],
+      prepared:s.prepared && gear.includes('poles'), bets:[...s.bets,accept], offers:[]};
+  }
   return {
     ...s, gear: [...s.gear, id], bets: [...s.bets, accept], offers: [],
     energy: id === 'gel' ? MAX_ENERGY : s.energy

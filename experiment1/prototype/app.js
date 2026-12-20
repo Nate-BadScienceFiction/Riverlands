@@ -147,7 +147,7 @@ async function loadRace(race, dashboard = true) {
       onAbout: openAbout
     });
     if (dashboard) openDashboard();
-    else chase.show();
+    else chase.show(false,new URLSearchParams(location.search).get('six') === '1');
     return true;
   } catch (e) {
     console.error(e);

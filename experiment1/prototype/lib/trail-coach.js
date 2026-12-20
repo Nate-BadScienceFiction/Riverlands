@@ -28,19 +28,31 @@ export function coachLine(course, run, best, action = null) {
     const gap = course.elapsed - run.seconds;
     if (!gap) return 'A dead heat. We ran all that way to tie a watch.';
     if (gap > 0) return 'Beat the watch by '+duration(gap)+'. I owe you a stack of blueberry pancakes.';
-    const missed = run.history.find(t => !t.match);
-    if (missed) return 'Want another crack? Look at leg '+(run.history.indexOf(missed)+1)+'. That card only saved a minute.';
-    return 'Every card matched. Try changing where you spend those kicks on the rematch.';
+    return '';
   }
+  const lead = leg.before - run.seconds;
+  const pursuit = run.hand.indexOf('stalk');
+  if (!action && last && lead > 0 && lead-last.saved < 0 && pursuit>=0 && pursuit!==last.slot)
+    return 'You caught him. There goes Pursuit.';
   if (run.offers.length) {
+    if (run.rules === 'trial' && i===16) {
+      const arrival = run.history[9].energy;
+      return 'You reached the drop on leg 11 with '+arrival+' energy. Same hills on 18–19. What are you carrying into the dark?';
+    }
     if (last.betMin > 0) return 'Six minutes in the bank. You can sit the next wager out and keep ’em.';
     if (last.betMin < 0) return 'That wager cost six minutes. Take the gear either way. It’s yours.';
-    if (run.gear.length === 0) return 'Gear stays with you. That little checkbox puts six minutes on the next four legs.';
+    if (i===4) return run.rules==='trial'?'Remember the steeps into that downhill? Same deal on legs 10 and 11. Different gear.':'Gear stays with you. That little checkbox puts six minutes on the next four legs.';
     if (leg.night) return 'Here comes the night shift. Check the moon marks before you pick your gear.';
     return 'Take a peek in your pack. Which bit of gear works with the cards you kept?';
   }
 
-  const lead = leg.before - run.seconds;
+  if (!action && leg.terrain === 'Descent' && i >= 8) {
+    const then = run.history[i-9]?.energy;
+    if (then === 0) return 'Last lap you hit this downhill on empty. '+(run.energy ? 'This time you’ve got '+run.energy+' energy.' : 'Sound familiar?');
+  }
+  if (!action && i === 1) return 'See the drop after these steeps? How much fuel do you want at the top?';
+  if (!action && i === 9 && run.gear.includes('poles') && run.rules === 'trial')
+    return 'Same steeps. This time you brought Poles. Check what they set up for leg 11.';
   const bet = wager(run);
   const full = run.sparks === FULL;
   if (action) {
@@ -83,6 +95,7 @@ export function coachLine(course, run, best, action = null) {
       'Right on your best run’s split. Same patch of trail, same second.';
   }
   if (full && !action?.kick) {
+    if (i===13 || i===14) return 'Full sparks. Take a look at the ground between here and camp.';
     const now = kickValue(leg,run), later = kickValue(next,run);
     if (later > now) return 'Kick now for '+now+' min, or hold out for '+later+' on the next leg. Your call.';
     return 'Three sparks! Kick saves '+now+' min here. Spend them before a match to start charging again.';
@@ -90,11 +103,41 @@ export function coachLine(course, run, best, action = null) {
   if (leg.night && !course.legs[i-1].night) return 'Welcome to the night shift. See that moon? Two extra minutes in the game clock.';
   if (lead > 0 && lead-last.saved <= 0) return 'There goes the ghost in the rearview. How much energy did that pass leave you?';
   if (lead < 0 && lead-last.saved > 0) return 'There goes the lead. Easy now. One split doesn’t decide the race.';
-  if (i === 1) return 'Match a card for a spark. Keep the other three cards for the hills ahead.';
   if (run.energy <= 1 && i < 8) return 'Running on fumes already? Hike puts three energy back in the tank.';
   if (i < 8 && next.terrain === 'Descent' && run.hand.includes('gravity'))
     return 'Downhill coming. I’d keep Gravity in my pocket for that one.';
   if (i < 8 && run.last === 0 && run.hand.includes('attack'))
     return 'That hike set up Breakaway. Try Surge to see what it’s worth.';
   return '';
+}
+
+export function planRemark(steps, previous = []) {
+  for (const step of steps) {
+    if (step.pin.id !== 'attack' || step.pin.p !== 2) continue;
+    const before = previous.find(v => v.i === step.i && v.pin.id === 'attack');
+    if (step.turn?.match && before && (before.miss || before.problems.length))
+      return 'There it is. You’ve got the legs for that '+(step.leg.terrain === 'Descent' ? 'downhill' : 'Surge')+' now.';
+    if (step.miss) return 'What pace were you planning to come off that hill at?';
+  }
+  return '';
+}
+
+export function askCoach(course, run, steps, level) {
+  const i = run.history.length;
+  if (i >= 13 && i <= 15 && !steps.find(v => v.i === 15)?.pin.kick) {
+    const extra = kickValue(course.legs[15],run)-kickValue(course.legs[13],run);
+    if (!level) return { text:'Look down the trail to leg 16. Where’s the fastest ground?' };
+    if (level === 1) return { text:'Kick buys '+extra+' more minutes on the descent than on the steeps. Can you arrive with three sparks?' };
+    return { text:'Want to mark the downhill? You’ll still need three sparks when you get there.', kick:15 };
+  }
+  const attack = planRemark(steps);
+  if (attack && !level) return { text:attack };
+  const issue = steps.find(v => v.problems.length || v.miss);
+  if (issue?.pin.id === 'attack' && issue.miss)
+    return { text:'Breakaway wants a Hike immediately before a Surge. A miss is legal. Coming up short on energy isn’t.' };
+  if (issue?.problems.length) return { text:'Leg '+(issue.i+1)+' · '+issue.problems.join('. ')+'. Check what pays out before the pace cost.' };
+  const turn = steps[0]?.turn;
+  const tip = turn && coachLine(course,run,null,{...turn,turn});
+  return { text:tip || (run.offers.length ? 'Try your pack against the next four hills before you leave camp.' :
+    'Tap a hill ahead. Pin what you’d like to do there, then work back to this one.') };
 }

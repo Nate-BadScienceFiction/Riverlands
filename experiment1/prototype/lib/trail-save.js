@@ -1,4 +1,5 @@
 import { newRun, play, equip } from './chase.js';
+import { retainPins } from './trail-plan.js';
 
 const key = 'riverlands:ghost:v1';
 export function dailySeed() {
@@ -12,18 +13,22 @@ export function dailySeed() {
 // Persist only the deal and decisions. Re-run them against the course on
 // restore so we never accept stored HTML, resource balances or split times.
 export function pack(s) {
-  return { seed: s.seed, gear: s.gear, bets: s.bets, moves: s.history.map(t => [t.p, t.slot, t.kick]) };
+  return { seed:s.seed, rules:s.rules, gear:s.owned ?? s.gear, loads:s.loads, bets:s.bets,
+    pins:s.pins, moves:s.history.map(t => [t.p, t.slot, t.kick, t.use]) };
 }
 
 export function restore(course, data) {
   if (!data || !Number.isInteger(data.seed) || !Array.isArray(data.gear) ||
       !Array.isArray(data.moves) || data.moves.length > course.legs.length) return null;
   try {
-    let s = newRun(data.seed);
-    for (const [p, slot, kick] of data.moves) {
-      s = play(course, s, { p, slot, kick });
-      if (s.offers.length && s.gear.length < data.gear.length) s = equip(s, data.gear[s.gear.length], data.bets?.[s.gear.length] === true);
+    if (data.rules != null && !['classic','trial'].includes(data.rules)) return null;
+    let s = newRun(data.seed,data.rules);
+    for (const [p, slot, kick, use] of data.moves) {
+      s = play(course, s, { p, slot, kick, use });
+      const n = s.bets.length;
+      if (s.offers.length && n < data.gear.length) s = equip(s,data.gear[n],data.bets?.[n] === true,data.loads?.[n]);
     }
+    if (data.pins) s.pins = retainPins(s,data.pins);
     return s;
   } catch { return null; }
 }

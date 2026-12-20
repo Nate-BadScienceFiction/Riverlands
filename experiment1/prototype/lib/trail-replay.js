@@ -33,9 +33,7 @@ export function replayAt(points, metrics, course, run, seconds) {
   return { player: locate(true), ghost: locate(false) };
 }
 
-export function replayPanel({ dialog, points, metrics, course, run, clock, reduced }) {
-  const host = dialog.querySelector('.t-dialog-body');
-  const end = Math.max(course.elapsed,run.seconds);
+export function trailProjection(points) {
   // Local equirectangular projection, rotated so north points right.
   const lat = points.map(p=>p.lat), lon = points.map(p=>p.lon);
   const lo = Math.min(...lat), hi = Math.max(...lat);
@@ -46,6 +44,13 @@ export function replayPanel({ dialog, points, metrics, course, run, clock, reduc
   const x = p => 20 + (p.lat-lo)*scale;
   const y = p => 20 + (p.lon-west)*cos*scale;
   const path = (a,b) => 'M' + points.slice(a,b+1).map(p => x(p).toFixed(1)+','+y(p).toFixed(1)).join('L');
+  return {height,x,y,path};
+}
+
+export function replayPanel({ dialog, points, metrics, course, run, clock, reduced }) {
+  const host = dialog.querySelector('.t-dialog-body');
+  const end = Math.max(course.elapsed,run.seconds);
+  const {height,x,y,path} = trailProjection(points);
   host.innerHTML = `<div class="t-replay">
     <div class="t-tape">
       <span class="t-gold">● You <b></b><small></small></span>

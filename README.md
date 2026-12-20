@@ -6,15 +6,17 @@
 
 ## Play a run
 
-Choose **Start run** for a fresh deal or **Daily deal** to play the same challenge as everyone else that day. The daily changes at midnight in Maine.
+Choose **Six Miles to Go** at the trailhead for a short practice race over the final two legs. Choose **Full race** for a fresh deal or **Daily deal** to play the same challenge as everyone else that day. The daily changes at midnight in Maine.
 
 1. Look at the hills ahead. A hike on a climb rebuilds energy at a smaller time cost than a hike on a descent.
 2. Choose a pace and one card. A match earns its printed reward and one spark. The other three cards stay in your hand. Try hiking with Trail mix, then surging with Breakaway.
 3. Spend three sparks on a kick. Save it for a descent or rolling terrain to get four more minutes. Tap **Leg forecast** to see the arithmetic, then commit.
-4. Every four legs, pick gear for the rest of the run. An optional wager puts six minutes on the line over the next four legs.
+4. Stop at camp after every four legs, up to five times, and pick a piece of gear. An optional wager puts six minutes on the line over the next four legs. Choose the **Pack trial** for equipment with limited active slots and supplies that run out.
 5. After leg 24, inspect your lead chart, watch the race unfold on the GPS trace, or try the same deal again. The browser saves progress and best times locally.
 
-![Playing a night descent on the third loop](media/beat-the-ghost.png)
+Tap the elevation profile to plan up to four consecutive legs and see how your choices affect the projected gap, energy and sparks. You can ask the coach for advice, mute tips, or try a suggested stretch of the race in practice before returning to your original run.
+
+![Planning the night descent after the steeps on loop three](media/beat-the-ghost.png)
 
 The ghost uses every recorded second, including stops. The player's time, cards, equipment, wagers, medals and illustrated landscape are game elements. The [prototype notes](experiment1/prototype/README.md) explain the split calculations and interpolation.
 
@@ -111,8 +113,10 @@ Tests run in three places:
 
 | Suite | Where | What it checks |
 |---|---|---|
-| `tests/chase*.test.mjs` | Node | Race rules, track coverage, saves, wagers and replay positions |
-| `tests/chase-browser.mjs` | Playwright | Full race, rematch, mobile controls and legacy analysis links |
+| `tests/chase*.test.mjs`, `tests/trail-*.test.mjs`, `tests/finish.test.mjs` | Node | Race rules, track coverage, saves, wagers, planning, reference finishes, coaching and replay positions |
+| `tests/chase-browser.mjs` | Playwright | Race and practice flows, rematch, mobile controls and legacy analysis links |
+| `tests/trial-browser.mjs` | Playwright | Full Pack trial, gear swaps, wagers, forecasts and reloads |
+| `tests/trial-balance.mjs` | Node | Pack trial balance |
 | `tests/synthetic.test.mjs` | Node | 22 assertions on synthetic fixtures (no-elevation, no-time, point-to-point, two-loop, etc.) |
 | `tests/node-runner.mjs`    | Node | 24 assertions on the Riverlands GPX (verified-numbers acceptance gate) |
 | `tests/test-runner.html`   | Browser | 25 assertions including a SunCalc-dependent astronomical check |
@@ -122,6 +126,9 @@ Run them:
 ```bash
 cd experiment1/prototype
 npm test
+npm run test:browser -- http://127.0.0.1:8765/
+npm run test:trial -- http://127.0.0.1:8765/
+node tests/trial-balance.mjs
 # Browser suite: open http://localhost:8765/tests/test-runner.html
 ```
 

@@ -1,12 +1,14 @@
-import { replayPanel } from './trail-replay.js';
+import { replayPanel, trailProjection } from './trail-replay.js';
 import { leadChart } from './trail-recap.js';
 import { buildCourse, LEGS_PER_LOOP } from './course.js';
-import { cards, gear, newRun, pace, wager, kickValue, preview, play, equip, FULL, PACES } from './chase.js';
+import { cards, kit, trialGear, handicap, newRun, pace, wager, kickValue, preview, play, equip, FULL, PACES } from './chase.js';
 import { createScene } from './scene.js';
 import { createTrailAudio } from './trail-audio.js';
 import { badge, icon } from './trail-icons.js';
 import { dailySeed, loadGame, saveGame } from './trail-save.js';
-import { coachEnabled, coachLine, setCoach } from './trail-coach.js';
+import { sixMiles, project, pinLeg, retainPins, actionFor } from './trail-plan.js';
+import { rewind, sameDecision } from './trail-review.js';
+import { askCoach, planRemark, coachEnabled, coachLine, setCoach } from './trail-coach.js';
 
 const pad = n => String(n).padStart(2, '0');
 const clock = s => [Math.floor(s/3600), Math.floor(s/60)%60, s%60].map(pad).join(':');
@@ -52,7 +54,14 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   const audio = createTrailAudio();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let sound = false, mode = 'home', busy = false, visible = false, stored = true;
-  let run = saves.last, action, record = false;
+  let run = saves.last, record = false;
+  let practice = null, editing = 0, planning = false, pins = {}, steps = [];
+  let remark = '', hintLevel = 0, requested = null, lastPosition = -1;
+  let spoken = false, questioned = null;
+  let campPick, active, accept, review, retryIndex, payoff = '';
+  const trial = () => run.rules === 'trial';
+  const selected = () => pins[editing] || {};
+  const name = id => kit(run)[id].name;
   let coaching = coachEnabled();
   const position = () => run?.history.length ?? 0;
   const pending = () => run && position() < total;
@@ -78,6 +87,17 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   }
 
   function home() {
+    if (practice?.six) {
+      const url = new URL(location.href);
+      url.searchParams.delete('six');
+      history.replaceState(null,'',url);
+    }
+    review?.terminate();
+    practice = null;
+    run = saves.last;
+    pins = run?.pins || {};
+    payoff = '';
+    questioned = null;
     mode = 'home';
     main.className = 't-home';
     header();
@@ -89,12 +109,14 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
         <h1>Beat the<br><span>Ghost</span></h1>
         <p>Three loops. One real GPS track.<br>Play your cards to outrun the recording.</p>
         <div class="t-row">
-          <button data-do="play" class="t-primary">${icon('play')}${pending() ? 'Resume · leg '+(position()+1) : 'Start run'}</button>
-          <button data-do="help" class="t-outline">${icon('guide')}How to play</button>
+          <button data-do="six" class="t-primary">${icon('play')}Six Miles to Go</button>
+          <button data-do="play" class="t-outline">${pending() ? 'Resume · leg '+(position()+1) : 'Full race'}</button>
         </div>
         <div class="t-row t-deals">
-          ${pending() ? '<button data-do="fresh">New run</button>' : ''}
+          ${pending() ? '<button data-do="fresh">Full race</button>' : ''}
+          <button data-do="trial">${icon('pack')}Pack trial</button>
           <button data-do="daily">${icon('flag')}Daily deal${saves.daily ? ' · '+clock(saves.daily.seconds) : ''}</button>
+          <button data-do="help">${icon('guide')}How to play</button>
           ${run && !pending() ? '<button data-do="results">Last results</button>' : ''}
         </div>
       </section>
@@ -108,22 +130,42 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   }
 
   function save() {
+    if (practice) return;
     saves.last = run;
     if (!pending()) {
       record = !saves.best || run.seconds < saves.best.seconds;
       if (record) saves.best = run;
-      if (run.seed === dailySeed() && (!saves.daily || run.seconds < saves.daily.seconds)) saves.daily = run;
+      if (!trial() && run.seed === dailySeed() && (!saves.daily || run.seconds < saves.daily.seconds)) saves.daily = run;
     }
     stored = saveGame(saves);
   }
 
-  function start(seed) {
-    run = newRun(seed);
+  function start(seed, rules) {
+    practice = null;
+    lastPosition = -1;
+    run = newRun(seed,rules);
     record = false;
     save();
     audio.play('start');
     board();
   }
+  function practiceFrom(start, original = null, six = false) {
+    practice = { start, original, six, best:original };
+    run = start;
+    retry();
+  }
+
+  function retry() {
+    if (!pending() && (!practice.best || run.seconds < practice.best.seconds)) practice.best = run;
+    run = practice.start;
+    lastPosition = -1;
+    record = false;
+    payoff = '';
+    questioned = null;
+    audio.play('start');
+    board();
+  }
+
   function resume() {
     if (pending()) board();
     else start(fresh());
@@ -153,23 +195,49 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       <path d="M${d.slice(1)}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
   }
 
+  const profiles = course.legs.map(profile);
+  const describe = pin => [PACES[pin.p],cards[pin.id]?.name,pin.kick && 'Kick',...(pin.use || []).map(name)].filter(Boolean).join(' · ');
+  const resources = t => t.energy+' energy · '+t.sparks+(t.sparks===1?' spark':' sparks');
   function route() {
-    const l = current();
-    const legs = course.legs.filter(t => t.loop === l.loop);
-    return `<button data-do="book" class="t-route" aria-label="Loop ${l.loop} elevation and terrain. Open all splits">
-      ${legs.map(t => `<span class="${t===l?'here':t.number<l.number?'past':''}">
-        ${profile(t)}<small>${t.number < l.number ? '✓ ' : ''}${t.terrain}</small></span>`).join('')}
-    </button>`;
+    const first = Math.min(Math.max(0,position()-1),total-LEGS_PER_LOOP);
+    return `<nav class="t-route" aria-label="Elevation · plan up to four legs">
+      ${course.legs.slice(first,first+LEGS_PER_LOOP).map((l,j) => {
+        const i = first+j, step = steps.find(v => v.i===i);
+        const flag = step?.problems.length ? '!' : step?.miss ? 'Miss' : '';
+        const label = step ? describe(step.pin) : '';
+        const past = i < position();
+        return `<button data-do="${step?'hill-'+i:'split-'+i}" class="${past?'past':i===position()?'here':''} ${step?'editable':''} ${flag?'problem':''}"
+          aria-label="Leg ${i+1} · ${l.terrain}${l.night?' · night':''} · ${step?'Plan '+label+' '+flag:'Splits'}" ${step?'aria-pressed="'+(i===editing)+'"':''}>
+          <b>${past?'✓ ':''}${i+1}${!past && l.night?' ☾':''} ${flag || (label?'◆':'')}</b>
+          ${profiles[i]}<small>${l.terrain}</small></button>`;
+      }).join('')}
+    </nav>`;
+  }
+
+  function ribbon() {
+    if (!planning && mode !== 'camp') return '';
+    return `<div class="t-plan t-wrap" aria-label="Pinned legs">
+      ${steps.map(({i,leg,pin,turn,gap:diff,wait,miss,problems}) => `<button data-do="hill-${i}" aria-pressed="${editing===i}">
+        <b>${i+1} · ${leg.terrain} ${leg.night?'☾':''}</b>
+        <span>${describe(pin) || 'Tap to plan'}</span>
+        ${turn ? `<span class="t-resources">${resources(turn)}</span><strong class="${tone(diff)}">${gap(diff)}</strong>` :
+          problems.length?`<small>${problems.join(' · ')}</small>`:
+          describe(pin)?`<span>${wait || (pin.p==null?'Pick pace':'Pick card')}</span>`:''}
+        ${miss?'<small>'+miss+'</small>':''}
+        ${!turn && !miss && pin.id?'<span>'+cards[pin.id].hit+'</span>':''}
+        ${!turn && pin.kick && wait?'<span>3 sparks at start</span>':''}
+      </button>`).join('')}
+    </div>`;
   }
 
   function hero() {
     const l = current();
     const last = run.history.at(-1);
-    const splits = last ? `<button class="t-last" data-do="book">
-      ${PACES[last.p]} · ${cards[last.id].name}<b class="${tone(last.saved)}">${delta(last.saved)}</b></button>` : '';
+    const splits = practice && position()===practice.start.history.length ? '' : last ? `<button class="t-last${payoff?' t-payoff':''}" data-do="book">
+      ${payoff || PACES[last.p]+' · '+cards[last.id].name}<b class="${tone(last.saved)}">${delta(last.saved)}</b></button>` : '';
     return `<section class="t-sky"><div class="t-wrap">
       <div class="t-leg">
-        <div class="t-kicker">Loop ${l.loop} / 3 &nbsp; · &nbsp; Leg ${pad(position()+1)} / ${total}</div>
+        <div class="t-kicker">${practice ? practice.six?'Six Miles to Go':'Practice' : (trial()?'Pack · ':'')+'Loop '+l.loop+' / 3'} · Leg ${pad(position()+1)} / ${total}</div>
         <h1>${l.terrain}${l.night ? icon('moon') : ''}</h1>
         <p>${l.from.toFixed(2)} → ${l.to.toFixed(2)} mi &nbsp; ↑ ${Math.round(l.climb)} ft</p>
         <p>Ghost ${short(l.split)} <span>· Stops ${short(l.stopped)}</span></p>
@@ -180,21 +248,53 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   }
 
   function board() {
+    review?.terminate();
     mode = !pending() ? 'finish' : run.offers.length ? 'camp' : 'race';
     main.className = 't-stage t-' + mode;
     header();
+    if (lastPosition !== position()) {
+      lastPosition = position();
+      spoken = false;
+      remark = '';
+      requested = null;
+      hintLevel = 0;
+      steps = [];
+    }
+    editing = position();
+    pins = run.pins || {};
+    planning = !!practice || Object.keys(pins).some(i => +i > position());
     if (mode === 'race') {
-      action = { slot: position() === 0 ? 0 : null, p: run.energy ? 1 : 0, kick: false };
-      content.innerHTML = hero() + route() + '<section class="t-wrap t-board"></section>';
+      if (!pins[editing]) {
+        const opening = practice?.six && position()===22;
+        const id = opening ? 'stalk' : position()===0 ? run.hand[0] : null;
+        pins = {...pins,[editing]:{ p:run.energy ? 1 : 0, ...(id && {id}) }};
+      }
+      content.innerHTML = hero() + '<div class="t-map"></div><section class="t-wrap t-board"></section>';
       choices();
-    } else if (mode === 'camp') camp();
+    } else if (mode === 'camp') {
+      planning = false;
+      campPick = run.offers[0];
+      active = [...run.gear,campPick].slice(0,3);
+      accept = false;
+      camp();
+    }
     else finish();
     backdrop();
     window.scrollTo(0,0);
   }
 
-  function sideline(hint = '', decision = null) {
-    const advice = coachLine(course,run,saves.best,decision);
+  function sideline(hint = '') {
+    const plan = steps[0];
+    if (!spoken && coaching && mode==='race' && plan?.pin.from!=null && plan.turn && !remark) {
+      const origin = plan.pin.from+1;
+      if (plan.turn.kick && plan.turn.match)
+        remark = 'You marked this one back on leg '+origin+'. Three sparks, right on cue.';
+      else if (plan.turn.match)
+        remark = 'You marked this hill on leg '+origin+'. '+cards[plan.turn.id].name+' fits quite nicely.';
+    }
+    if (!spoken && coaching && !practice) remark = coachLine(course,run,saves.best);
+    if (remark) spoken = true;
+    const advice = requested?.text || remark;
     return `<div class="t-sideline">
       <button type="button" data-do="coach" aria-label="Coach tips" aria-pressed="${coaching}">
         <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -210,81 +310,133 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
         <span>Coach <small>${coaching?'On':'Off'}</small></span>
       </button>
       <div>
-        ${advice ? `<p class="t-coach" ${coaching?'':'hidden'}>${advice}</p>` : ''}
+        <p class="t-coach" ${(advice && (coaching || requested))?'':'hidden'}>${advice}
+          ${requested?.kick!=null?'<button data-do="hint-kick">Pin Kick · 16</button>':''}</p>
         ${hint ? `<p class="t-hint">${icon('flag')}${hint}</p>` : ''}
       </div>
+      ${pending()?'<button class="t-ask" data-do="ask">'+(requested?'More':'Ask')+'</button>':''}
     </div>`;
   }
 
-  function choices(changed = false) {
+  function candidate() {
+    return mode === 'camp' ? equip(run,campPick,accept,active) : run;
+  }
+
+  function controls(state,pin,leg) {
+    if (!trial()) return '';
+    const available = [...new Set([...state.gear,...pin.use || []])].filter(id => trialGear[id].uses);
+    return `<div class="t-supplies">${state.prepared?'<b>Poles ready · Surge here +3 min, costs 1 less</b>':''}
+      ${available.map(id => `<button data-do="use-${id}" aria-pressed="${!!pin.use?.includes(id)}">
+        ${icon(trialGear[id].icon)}${name(id)} ×${state.charges[id] ?? 0}
+        <small>${!state.gear.includes(id)?'Benched':id==='lamp' && !leg.night?'Night only':trialGear[id].timing}</small>
+      </button>`).join('')}</div>`;
+  }
+
+  function choices() {
     const row = content.querySelector('.t-board');
-    const focus = row.contains(document.activeElement) ? document.activeElement.dataset.do : null;
-    const l = current();
-    const forecast = preview(course, run, action);
-    const base = l.split + (forecast ?? preview(course,run,{...action,slot:0})).handicap;
-    const legal = forecast && forecast.energy >= 0;
-    const charge = run.sparks === FULL;
-    const next = course.legs[position()+1];
-    const bet = wager(run,legal ? forecast : null);
-    const hint = !next ? 'End of recording · '+course.miles.toFixed(2)+' mi' :
-      'Next up · ' + next.terrain + ' · ↑ ' + Math.round(next.climb) + ' ft' +
+    const focus = document.activeElement?.dataset.do;
+    const baseRun = candidate();
+    const previous = steps;
+    steps = project(course,baseRun,pins);
+    const repaired = steps.find(v=>v.i===questioned && v.turn?.id==='attack' && v.turn.match);
+    if (questioned!=null && !steps.some(v=>v.i===questioned && v.miss && v.pin.id==='attack')) {
+      remark = '';
+      if (!repaired) questioned = null;
+    }
+    if (!spoken && coaching) {
+      if (repaired && questioned===position()) {
+        remark = 'There it is. You’ve got the legs for that '+(repaired.leg.terrain==='Descent'?'downhill':'Surge')+' now.';
+        questioned = null;
+      } else {
+        remark = planRemark(steps,previous);
+        if (remark) questioned = steps.find(v=>v.miss && v.pin.id==='attack' && v.pin.p===2)?.i ?? null;
+      }
+    }
+    content.querySelector('.t-map').innerHTML = route() + ribbon();
+    const step = steps[editing-position()];
+    const {leg:l, state, pin, problems, turn:forecast, miss} = step;
+    const s = state || baseRun;
+    const action = actionFor(s,pin);
+    const base = l.split + handicap(l,s);
+    const legal = !!forecast;
+    const here = editing === position() && mode === 'race';
+    const charge = state && s.sparks === FULL;
+    const next = course.legs[editing+1];
+    const bet = state && wager(state,forecast);
+    const drawn = position() > (practice?.start.history.length || 0) ? run.history.at(-1).slot : null;
+    const fits = drawn!=null && steps.find(v=>v.i>position() && v.state && v.pin.p!=null &&
+      !steps.some(o=>o.pin.id===run.hand[drawn]) &&
+      preview(course,v.state,{...actionFor(v.state,v.pin),slot:drawn})?.match);
+    const hint = fits ? 'New · '+cards[run.hand[drawn]].name+' matches your pace on leg '+(fits.i+1) :
+      !next ? 'Finish · '+course.miles.toFixed(2)+' mi' :
+      'Tap a hill to plan · Next '+next.terrain+' · ↑ '+Math.round(next.climb)+' ft' +
         (next.night ? ' · Night' : '') + (next.stopped>=180 ? ' · Stops '+short(next.stopped) : '');
+    const obstacle = problems.join(' · ') || step.wait || (pin.p==null?'Pick a pace':'Pick a card');
+    const energy = state ? s.energy : '?';
+    const sparks = state ? s.sparks : '?';
     row.innerHTML = `<div class="t-table">
-        <div class="t-caption"><h2>Choose a pace</h2><span>Base ${short(base)}${run.last === null ? '' : ' · Last pace '+PACES[run.last]}</span></div>
+        <div class="t-caption"><h2>${planning ? (here?'Now ':'Plan ')+(editing+1)+' · '+l.terrain : 'Choose a pace'}</h2><span>Base ${short(base)}${!state || s.last === null ? '' : ' · Last '+PACES[s.last]}${planning?' <button data-do="clear">Clear</button>':''}</span></div>
         <div class="t-paces">${PACES.map((label,p) => {
-          const v = pace(l,p,run);
+          const v = pace(l,p,s);
           return `<button data-do="pace${p}" aria-pressed="${p===action.p}">
             <strong>${label}</strong><span>${v.minutes === 0 ? 'Base' : v.minutes > 0 ? 'Save '+v.minutes+'m' : 'Add '+(-v.minutes)+'m'}
             <b class="${tone(v.energy)}">${signed(v.energy)}${icon('bolt')}</b></span></button>`;
         }).join('')}</div>
-        <div class="t-caption"><h2>Play a card</h2><span>Match earns 1 spark · Miss saves 1 min</span></div>
+        <div class="t-caption"><h2>Play a card</h2><span>${planning && pin.id?
+          '<button data-do="release">Release '+cards[pin.id].name+'</button>':'Match earns 1 spark · Miss saves 1 min'}</span></div>
         <div class="t-hand">${run.hand.map((id,slot) => {
           const item = cards[id];
-          const hit = item.matches(l,action.p,run);
+          const hit = state && action.p != null && preview(course,{...s,hand:run.hand},{slot,p:action.p,use:action.use})?.match;
+          const reserved = steps.find(o => o.i!==editing && o.pin.id===id);
+          const fresh = !reserved && drawn===slot;
           return `<button data-do="card${slot}" class="t-card ${hit?'hit':''}" aria-pressed="${action.slot===slot}">
             ${art(item)}<span class="t-key">${slot+1}</span>
-            ${hit ? '<span class="t-match">'+icon('spark')+'Match</span>' : ''}
-            <strong>${item.name}</strong><span>${item.hit}</span>
+            ${reserved ? '<span class="t-match t-pin">Move '+(reserved.i+1)+'</span>' : hit ? '<span class="t-match">'+icon('spark')+'Match</span>' : ''}
+            <strong>${item.name}${fresh?'<i class="t-new">New</i>':''}</strong><span>${item.hit}</span>
             <b>Save ${item.minutes} min${item.energy ? ' &nbsp; +'+item.energy+icon('bolt') : ''}</b>
           </button>`;
         }).join('')}</div>
-        ${sideline(hint, changed ? {...action, turn:forecast} : null)}
+        ${controls(s,pin,l)}
+        ${mode === 'camp'?'':sideline(hint)}
         ${bet ? `<div class="t-bet-line">${icon('flag')}<span>Wager · ${bet.goal}</span>
           <b>${legal?'→ ':''}${bet.minutes ? (bet.minutes>0?'Win 6m':'Lose 6m') :
             Math.min(bet.progress,bet.target)+'/'+bet.target+' · '+bet.left+' left'}</b></div>` : ''}
       </div>
       <aside class="t-move">
         <div class="t-caption"><h2>${icon('bolt')} Energy</h2>
-          <strong>${run.energy}${forecast ? ' → '+forecast.energy : ''} / 9</strong></div>
+          <strong>${energy}${forecast ? ' → '+forecast.energy : ''} / 9</strong></div>
         <div class="t-meter" aria-hidden="true">${Array.from({length:9},(_,i) =>
-          `<i class="${i<run.energy ? 'lit' : ''} ${forecast && i>=forecast.energy && i<run.energy ? 'spent' : forecast && i>=run.energy && i<forecast.energy ? 'recovered' : ''}"></i>`
+          `<i class="${i<energy ? 'lit' : ''} ${forecast && i>=forecast.energy && i<energy ? 'spent' : forecast && i>=energy && i<forecast.energy ? 'recovered' : ''}"></i>`
         ).join('')}</div>
         <div class="t-charger">
-          <div><small>Sparks${legal?' → '+forecast.sparks:''}</small><span aria-label="${run.sparks} of 3 sparks">${[0,1,2].map(i =>
-            `<i class="${i<run.sparks?'lit':''}">${icon('spark')}</i>`).join('')}</span></div>
-          <button data-do="kick" class="t-kick" aria-pressed="${action.kick}" ${!charge?'disabled':''}>
-            ${action.kick?'✓ ':''}Kick · ${kickValue(l,run)}m</button>
+          <div><small>Sparks ${sparks}${legal?'→'+forecast.sparks:''}</small><span aria-label="${sparks} of 3 sparks">${[0,1,2].map(i =>
+            `<i class="${i<sparks?'lit':''}">${icon('spark')}</i>`).join('')}</span></div>
+          <button data-do="kick" class="t-kick" aria-pressed="${action.kick}" ${!charge && !planning && !pin.kick?'disabled':''}>
+            ${action.kick?'✓ ':!charge && planning?'Pin ':''}Kick · ${kickValue(l,s)}m</button>
         </div>
-        <button class="t-gear-link" data-do="pack">${icon('pack')} Gear · ${run.gear.length}
-          <i>${run.gear.map(id=>icon(gear[id].icon)).join('') || 'First pick after leg 4'}</i> ›</button>
-        <button class="t-forecast" data-do="math"><small>Leg forecast <i>ⓘ</i></small>
-          ${!forecast ? '<strong>Pick a card</strong>' : !legal ?
-            '<strong class="t-minus">Need '+(-forecast.energy)+' energy</strong>' :
-            '<strong class="'+tone(forecast.saved)+'">'+delta(forecast.saved)+'</strong>'}
-          ${legal && (forecast.kick || forecast.gearMin || forecast.betMin) ?
-            '<span class="t-mods">'+[forecast.gearMin && 'Gear '+forecast.gearMin+'m',
-               forecast.kickMin && 'Kick '+forecast.kickMin+'m', forecast.betMin && 'Wager '+signed(forecast.betMin)+'m'
-              ].filter(Boolean).join(' · ')+'</span>' : ''}
-          <span>${legal?'Split '+short(forecast.split)+' · '+gap(lead()+forecast.saved):forecast?'Try hiking to recover':'Preview your split'}</span>
+        <button class="t-gear-link" data-do="pack">${icon('pack')} Gear · ${s.gear.length}
+          <i>${s.gear.map(id=>icon(kit(s)[id].icon)).join('') || 'First pick after leg 4'}</i> ›</button>
+        <button class="t-forecast" data-do="math"><small>Leg ${editing+1} forecast <i>ⓘ</i></small>
+          ${legal?`<strong class="${tone(forecast.saved)}">${delta(forecast.saved)}</strong>
+            <span class="t-mods">${[forecast.match?'Match':'Miss · 1m',forecast.gearMin && 'Gear '+forecast.gearMin+'m',
+              forecast.kickMin && 'Kick '+forecast.kickMin+'m',forecast.betMin && 'Wager '+signed(forecast.betMin)+'m'].filter(Boolean).join(' · ')}</span>
+            <span>Split ${short(forecast.split)} · ${gap(step.gap)}</span>`:
+            `<strong class="${problems.length?'t-minus':''}">${obstacle}</strong>`}
+          ${miss?`<span class="t-card-condition">${miss}</span>`:''}
         </button>
-        <button class="t-primary" data-do="run" ${legal?'':'disabled'}>${PACES[action.p]} · Leg ${position()+1} ${icon('right')}</button>
+        ${here?`<button class="t-primary" data-do="run" ${legal?'':'disabled'}>${PACES[action.p] || 'Play'} · Leg ${position()+1} ${icon('right')}</button>`:
+          `<button class="t-primary" data-do="back-plan">${mode==='camp'?'Back to camp':'Back to leg '+(position()+1)}</button>`}
+        ${practice && position()>practice.start.history.length?'<button class="t-link" data-do="retry">↺ Retry stretch</button>':''}
+        ${practice?.original?'<button class="t-link" data-do="original">Original result</button>':''}
       </aside>
       ${!stored?'<p>Local save unavailable. Keep this tab open to continue.</p>':''}`;
-    if (focus) row.querySelector('[data-do="'+focus+'"]')?.focus({preventScroll:true});
-    if (forecast) announce(legal ? delta(forecast.saved)+', '+forecast.energy+' energy, '+forecast.sparks+' sparks' : 'Insufficient energy');
+    if (focus) content.querySelector('[data-do="'+focus+'"]')?.focus({preventScroll:true});
+    announce('Leg '+(editing+1)+' · '+(legal ? delta(forecast.saved)+', '+resources(forecast) : obstacle)+(miss?' · '+miss:''));
   }
 
   function resolve() {
+    if (editing !== position() || mode !== 'race') return;
+    const action = actionFor(run,selected());
     const turn = preview(course,run,action);
     if (!turn || turn.energy < 0 || busy) return;
     busy = true;
@@ -292,7 +444,15 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     const boardEl = content.querySelector('.t-board');
     boardEl.inert = true;
     audio.play('run');
+    const previous = run.history.at(-1);
+    const origin = selected().from;
+    const combo = previous && (turn.bonus.poles || (turn.match && ['attack','cadence'].includes(turn.id)));
+    payoff = combo ? PACES[previous.p]+' on '+position()+' → '+
+      [turn.bonus.poles && 'Poles',turn.match && cards[turn.id].name].filter(Boolean).join(' + ') :
+      origin!=null && (turn.match || turn.kick) ? course.legs[origin].terrain+' '+(origin+1)+' → '+
+      (turn.kick?'Kick':cards[turn.id].name)+' on '+(position()+1) : '';
     run = play(course,run,action);
+    run.pins = retainPins(run,pins);
     save();
     if (!reduced.matches) stageArt.run(lead(), turn.kick, duration, turn.p);
     const result = content.querySelector('.t-resolve');
@@ -300,7 +460,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     const event = oldLead<0 && lead()>0 ? 'You take the lead!' :
       oldLead>0 && lead()<0 ? 'Ghost takes the lead' : turn.kick ? 'Kick!' : '';
     result.innerHTML = `<b>${event || delta(turn.saved)}</b>
-      <span>${cards[turn.id].name}${turn.match?' · Match!':''} · ${event?delta(turn.saved):short(turn.split)}${turn.betMin ? ' · Wager '+(turn.betMin>0?'won':'lost'):''}</span>`;
+      <span>${payoff || cards[turn.id].name}${turn.match?' · Match!':''} · ${event?delta(turn.saved):short(turn.split)}${turn.betMin ? ' · Wager '+(turn.betMin>0?'won':'lost'):''}</span>`;
     result.classList.add('on');
     announce(delta(turn.saved)+'. '+gap(lead()));
     if (!reduced.matches) {
@@ -329,29 +489,109 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     }, duration);
   }
 
+  function campImpact() {
+    const baseline = project(course,equip(run,campPick,accept,run.gear),pins);
+    const changes = [];
+    for (const [j,step] of steps.entries()) {
+      const old = baseline[j];
+      if (!describe(step.pin)) continue;
+      const summary = v => v.turn ? resources(v.turn)+' · '+gap(v.gap) :
+        v.problems.join(' · ') || v.wait || 'Incomplete';
+      if (summary(step)!==summary(old)) changes.push(strip('Leg '+(step.i+1),summary(old)+' → '+summary(step)));
+    }
+    const displaced = run.gear.filter(id=>!active.includes(id));
+    const benched = !active.includes(campPick);
+    const note = steps.some(v=>describe(v.pin)) ? 'No change to resolved splits.' : 'Tap a hill above to test this pack.';
+    return `<div class="t-impact">
+      ${benched?`<p>${name(campPick)} stays on the bench. ${active.length===3?'Tap a packed item to make room.':'Tap it to pack it.'}</p>`:''}
+      ${displaced.length?'Bench '+displaced.map(name).join(' · ')+(run.prepared && displaced.includes('poles')?' · Poles setup cleared':''):''}
+      ${changes.join('') || (!benched?'<p>'+note+'</p>':'')}
+    </div>`;
+  }
+
   function camp() {
     const l = current();
     const completed = position()%LEGS_PER_LOOP === 0;
     const bet = wager(run);
     const last = run.history.at(-1);
+    const next = candidate();
+    const gear = kit(run);
+    const focus = document.activeElement?.dataset.do;
+    steps = project(course,next,pins);
     content.innerHTML = `<section class="t-sky"><div class="t-wrap">
-      <div class="t-leg"><div class="t-kicker">Gear pick ${run.gear.length+1} / 5 · Mile ${l.from.toFixed(2)}</div>
+      <div class="t-leg"><div class="t-kicker">Gear pick ${run.bets.length+1} / 5 · Mile ${l.from.toFixed(2)}</div>
       <h1>${completed?'Loop '+(l.loop-1)+' done':'Half loop'}</h1>
       <p>Leg ${position()} · ${delta(last.saved)}${last.betMin ? (last.betMin>0?' · Wager won':' · Wager lost') : ''}</p></div></div></section>
-      ${route()}
+      <div class="t-map">${route()}${ribbon()}</div>
+      <section class="t-wrap t-board" hidden></section>
       <section class="t-wrap t-camp-pick">
-        <h2>Take one for the trail</h2>
-        <p>Keep its bonus for all ${total-position()} remaining legs. Your next leg is ${l.terrain.toLowerCase()}.</p>
+        <h2>${trial()?'Pack for legs '+(position()+1)+'–'+(position()+4):'Take one for the trail'}</h2>
+        <p>${trial()?'Pick one. Carry up to three. Tap gear below to swap.':'Keep its bonus for all '+(total-position())+' remaining legs.'}</p>
         ${sideline()}
+        <div class="t-hand">${run.offers.map(id => `<button class="t-card" data-do="take-${id}" ${trial()?'aria-pressed="'+(campPick===id)+'"':''}>
+          ${art(gear[id])}<strong>${name(id)}</strong><span>${gear[id].text}</span>
+          <b>${trial()?campPick===id?'✓ Selected':'Preview':'Equip '+icon('right')}</b></button>`).join('')}</div>
+        ${trial()?`<div class="t-supplies t-load">${next.owned.map(id => {
+          const on = active.includes(id);
+          return `<button data-do="load-${id}" aria-pressed="${on}" ${!on && active.length===3?'disabled':''}>
+            ${icon(gear[id].icon)} ${name(id)} ${gear[id].uses?'×'+next.charges[id]:''}
+            <small>${on?'✓ Packed':'Bench'}</small></button>`;
+        }).join('')}</div>${campImpact()}`:''}
         <label class="t-bet-option">
-          <input type="checkbox" id="t-bet"><span><b>Wager 6 min · ${bet.goal}</b>
+          <input type="checkbox" id="t-bet" ${accept?'checked':''}><span><b>Wager 6 min · ${bet.goal}</b>
           <small>Optional for the next 4 legs. Save 6 min if you pull it off, lose 6 if you miss.</small></span>
         </label>
-        <div class="t-hand">${run.offers.map(id => `<button class="t-card" data-do="take-${id}">
-          ${art(gear[id])}<strong>${gear[id].name}</strong><span>${gear[id].text}</span>
-          <b>Equip ${icon('right')}</b></button>`).join('')}</div>
+        ${trial()?`<button class="t-primary" data-do="leave">${active.includes(campPick)?'Pack':'Bench'} ${name(campPick)} · ${active.length}/3 ${icon('right')}</button>`:''}
         <button class="t-link" data-do="pack">${icon('pack')} Current gear & hand · ${run.energy} energy</button>
       </section>`;
+    if (focus) content.querySelector('[data-do="'+focus+'"]')?.focus({preventScroll:true});
+  }
+
+  function stretch() {
+    const start = practice.start.history.length;
+    const other = practice.original || practice.best;
+    const changed = other ? run.history.findIndex((turn,i) => i>=start && !sameDecision(turn,other.history[i])) : -1;
+    const compare = seconds => seconds===0 ? 'same time' : short(seconds)+(seconds>0?' faster':' slower');
+    const lesson = changed>=0 ? `First change on leg ${changed+1} · ${compare(other.history[changed].split-run.history[changed].split)} here, ${compare(other.seconds-run.seconds)} at the line.` : '';
+    const line = t => `<span>${describe(t)}<small>${resources(t)} · ${delta(t.saved)}${t.match?'':' · Miss'}</small></span>`;
+    const last = run.history.at(-1);
+    const arrival = rewind(course,run,total-1);
+    const surge = preview(course,arrival,{...last,p:2});
+    const shortage = surge?.energy < 0 && last.p!==2;
+    const note = shortage ? `Arrived at the descent with ${arrival.energy} energy${last.kick && arrival.gear.includes('battery')?' + 1 from Kick':''}. Surge with ${cards[last.id].name} was ${-surge.energy} short.` : '';
+    return `<div class="t-stretch">
+      ${payoff?`<b>${payoff}</b>`:''}
+      <div><b>Leg</b>${other?'<b>'+(practice.original?'Original':'Previous best')+'</b>':''}<b>This attempt</b></div>
+      ${run.history.slice(start).map((t,j)=>`<div class="${changed===start+j?'t-changed':''}">
+        <b>${start+j+1} · ${course.legs[start+j].terrain}</b>
+        ${other?line(other.history[start+j]):''}${line(t)}
+      </div>`).join('')}
+      ${other?`<div><b>Finish</b><b>${gap(course.elapsed-other.seconds)}</b><b>${gap(lead())}</b></div>`:''}
+      ${lesson?`<p>${lesson}</p>`:''}
+      ${note?`<p>${note}</p>`:''}
+    </div>`;
+  }
+
+  function reviewLoss() {
+    retryIndex = null;
+    const result = run;
+    review = new Worker(new URL('./trail-review-worker.js',import.meta.url),{type:'module'});
+    review.onmessage = ({data:index}) => {
+      if (result !== run || mode !== 'finish') return;
+      review.terminate();
+      if (index == null) return;
+      retryIndex = index;
+      if (coaching) {
+        const tip = content.querySelector('.t-coach');
+        tip.hidden = false;
+        tip.textContent = (lead() === -29 ? 'Twenty-nine seconds.' : short(lead())+' back.')+
+          ' Want another look at '+(index===22?'that last climb':'leg '+(index+1))+'?';
+        remark = tip.textContent;
+      }
+      if (!practice) content.querySelector('.t-repair').innerHTML =
+        `<button class="t-primary" data-do="stretch">Try that stretch · Leg ${index+1} ${icon('right')}</button>`;
+    };
+    review.postMessage({course,run,limit:practice?total-practice.start.history.length:4});
   }
 
   function finish() {
@@ -364,17 +604,22 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       <div class="t-leg"><div class="t-kicker">${course.miles.toFixed(2)} miles · End of recording</div>
       <h1>${title}</h1><p>${clock(run.seconds)} · ${gap(lead())}</p></div></div></section>
       <section class="t-wrap t-results">
-        <div class="t-kicker">Deal ${run.seed}${record?' · Personal best':''}</div>
-        <h2>${prize(course,run)} · ${hits} matches · ${kicks} kicks</h2>
+        <div class="t-kicker">${practice ? (practice.six?'Six Miles to Go':'Practice')+' · No records' :
+          (trial()?'Pack trial · ':'')+'Deal '+run.seed+(record?' · Personal best':'')}</div>
+        ${practice?`<div class="t-row t-retry">
+          <button class="t-primary" data-do="retry">${icon('refresh')}Retry stretch</button>
+          ${practice.original?'<button class="t-outline" data-do="original">Original result</button>':'<button class="t-outline" data-do="home">Trailhead</button>'}
+        </div>${stretch()}`:`<h2>${prize(course,run)} · ${hits} matches · ${kicks} kicks</h2>`}
         ${sideline()}
+        <div class="t-repair"></div>
         <section class="t-gap-chart" aria-label="Cumulative gap by leg. Use arrow keys to inspect a split."></section>
-        <div class="t-medals">
+        ${practice?'':`<div class="t-medals">
           ${[['Bronze','Beat 25:18:24',win],['Silver','Beat 24:31:00',run.seconds<(cut-course.start)/1000],['Gold','Break 24 hours',run.seconds<86400]]
             .map(([label,goal,earned])=>`<div class="${earned?'earned':''}">${icon(earned?'check':'flag')}<strong>${label}</strong><span>${goal}</span></div>`).join('')}
-        </div>
+        </div>`}
         <div class="t-row">
-          <button class="t-primary" data-do="rematch">${icon('refresh')}Same deal</button>
-          <button class="t-outline" data-do="fresh">New run ${icon('right')}</button>
+          ${practice?'':`<button class="t-primary" data-do="rematch">${icon('refresh')}Same deal</button>
+          <button class="t-outline" data-do="${trial()?'trial':'fresh'}">${trial()?'New trial':'New run'} ${icon('right')}</button>`}
           <button class="t-outline" data-do="replay">${icon('play')}Watch replay</button>
           <button class="t-outline" data-do="book">Review splits</button>
         </div>
@@ -382,10 +627,11 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
           Game results cover the recorded three loops of the Riverlands 100.</p>
         ${!stored?'<p>Local save unavailable on this device.</p>':''}
       </section>`;
+    if (lead()<0) reviewLoss();
     leadChart(content.querySelector('.t-gap-chart'), course, run, (i, margin) => {
       const turn = run.history[i];
       return `Leg ${i+1} · ${PACES[turn.p]} + ${cards[turn.id].name} · ${delta(turn.saved)} · ${gap(margin)}`;
-    });
+    }, practice?.start.history.length);
   }
 
   function popup(title, html) {
@@ -398,7 +644,8 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   function help() {
     popup('How to beat the ghost', `
       <p>Get to the end of the recording in under <b>${clock(course.elapsed)}</b>. You have 24 legs, three loops and all the thinking time you want.</p>
-      <p>Tap Coach to turn the commentary on or off. The coach can compare loop splits with your personal best on this device.</p>
+      <p><b>Six Miles to Go</b> puts you on the last climb with two legs left. Retry as often as you like. Practice keeps your race, daily result and records intact.</p>
+      <p>Tap Coach to mute or unmute him. Ask for a hint even while muted. After a loss, <b>Try that stretch</b> appears if Coach verifies a comeback over the last four legs or fewer.</p>
       <h3>1 · Set your pace</h3>
       <p>Your base time includes a game handicap. Beat the ghost by saving more than that difference. Hike to refill energy, Run at base pace or Surge to gain time. Hiking costs less time on climbs. A surge is cheaper on rolling ground and descents.</p>
       <h3>2 · Choose one card</h3>
@@ -406,7 +653,16 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
       <h3>3 · Spend three sparks on a kick</h3>
       <p>Switch on Kick to save 7 minutes, or 11 on rolling ground and descents. Your kick spends the sparks first, so a matching card starts the next charge.</p>
       <h3>4 · Check the forecast and run</h3>
-      <p>Tap the forecast for the math. You can use energy earned on this leg right away. Every fourth leg brings a permanent gear pick until the final stretch. Open the map to plan ahead.</p>
+      <p>Tap the forecast for the math. Card energy and the Spare cell can fund your pace immediately. Only the current leg can be played.</p>
+      <h3>5 · Plan on the profile</h3>
+      <p>Tap any of the next four numbered hills, including this one. Pin a pace, card, Kick or supply in any order. ◆ marks a choice. Tap a reserved card to move it. Clear empties that leg. The map opens all splits.</p>
+      <p>Read the projected energy, sparks and cumulative gap under each hill. <b>Miss</b> is playable. <b>!</b> means a choice is blocked. Incomplete legs and unresolved camp choices pause the forecast. Other pins stay put as new cards arrive.</p>
+      <h3>6 · Choose gear</h3>
+      <p>Stop every fourth leg for five picks. In the original race, all gear stays active. In <b>Pack trial</b>, take one piece each time and carry up to three. Swap only at camp. Tap a hill there to test your pack. Charges last the whole race.</p>
+      <details><summary>Pack trial gear and timing</summary>
+        ${Object.values(trialGear).map(item=>`<p><b>${item.name}</b> · ${item.text}</p>`).join('')}
+        <p>Gels change your starting energy before Second wind checks it. Headlamp energy is available immediately. Electrolytes pay out last. All energy caps at nine. Benching Poles cancels the prepared Surge.</p>
+      </details>
       <p>At a gear pick, you can bet six minutes on your next four legs. The forecast includes the result on the fourth leg. Leave the box unchecked to skip the bet.</p>
       <details><summary>Medals and rematches</summary>
         <p>Bronze beats the ghost. Silver beats 24:31:00, the time from the watch start to the runner’s stated Sunday 6:30 a.m. cutoff. Gold breaks 24 hours. These targets apply to the recorded distance only.</p>
@@ -423,31 +679,42 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   }
 
   function math() {
-    const l = current();
-    const v = preview(course,run,action) || preview(course,run,{...action,slot:0});
+    const {leg:l,state:s,pin,problems,wait,miss,independent,turn} = steps[editing-position()];
+    if (independent) return popup('Leg '+(editing+1)+' forecast',
+      '<p>Every possible pack gives this split. Choose your gear at camp for the full breakdown.</p>'+
+      strip('Your split',short(turn.split))+strip('Finish leg with',resources(turn)));
+    const action = s && actionFor(s,pin);
+    const v = s && preview(course,s,action);
+    if (!v) return popup('Leg '+(editing+1)+' forecast',`<p>${problems.join(' · ') || wait || 'Pick a pace and a card.'}</p>
+      <p>${pin.id ? cards[pin.id].hit : ''} ${pin.kick?'Kick spends three sparks before the card pays out.':''}</p>`);
     const cost = n => (n > 0 ? '−' : n < 0 ? '+' : '') + short(n);
-    popup('Leg '+(position()+1)+' forecast',
+    popup('Leg '+(editing+1)+' forecast',
       strip('Recorded ghost',short(l.split)) +
       strip('Game handicap',cost(-v.handicap)) +
       strip('Base game split',short(l.split + v.handicap)) +
-      (action.slot===null?'<p>Choose a card for the full breakdown.</p>':
         strip(PACES[v.p], cost(v.paceMin*60))+
         strip(cards[v.id].name + (v.match?' · Match':' · Miss'), cost(v.cardMin*60)) +
-        Object.entries(v.bonus).map(([id,min])=>strip(gear[id].name,cost(min*60))).join('') +
+        Object.entries(v.bonus).map(([id,min])=>strip(name(id),cost(min*60))).join('') +
         (action.kick?strip('Kick',cost(v.kickMin*60)):'') +
         (v.betMin?strip('Wager '+(v.betMin>0?'won':'lost'),cost(v.betMin*60)):'') +
         strip('Your split',v.energy<0?'Low energy':short(v.split)) +
-        strip('Energy',run.energy+' → '+v.energy) + strip('Sparks',run.sparks+' → '+v.sparks)) +
+        strip('Energy',s.energy+(v.use.includes('gel')?' → '+v.start+' before':'')+' → '+v.funded+(v.use.includes('electrolytes')?' → '+v.energy+' after':'')) +
+        strip('Sparks',s.sparks+' → '+v.sparks) +
+        (v.kick && s.gear.includes('battery')?strip('Spare cell','+1 energy now · 4 min included in Kick'):'') +
+        (miss?strip('Miss',miss):'') +
       `<p>The game adds ${15+l.loop*3}% of the ghost’s moving time and subtracts a quarter of its low-speed time. Night legs add two minutes. The percentage rises from 18% to 21% to 24% across the loops.</p>`);
   }
 
-  function book() {
+  function book(index = Math.min(editing,total-1)) {
+    const {height,path,x,y} = trailProjection(points);
+    const leg = course.legs[index];
+    const start = points[leg.a];
     let advantage=0;
     const rows = course.legs.map((l,i)=>{
       const v = run.history[i];
       if (v) advantage += v.saved;
       return `${l.number===1?'<tr class="t-loop"><th colspan="5">Loop '+l.loop+'</th></tr>':''}
-      <tr class="${i===position()?'t-now':''}">
+      <tr class="${i===index?'t-now':''}">
         <td><b>${i+1} · ${l.terrain}${l.night?' ☾':''}</b><small>${l.from.toFixed(2)}–${l.to.toFixed(2)} mi</small></td>
         <td>↑ ${Math.round(l.climb)} ft<small>${timeOfDay.format(course.start+l.before*1000)}</small></td>
         <td>${short(l.split)}<small>Stops ${short(l.stopped)}</small></td>
@@ -455,17 +722,49 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
         <td class="${v?tone(advantage):''}">${v?gap(advantage):'—'}</td>
       </tr>`;
     }).join('');
-    popup('Route & splits', `<p>Deal ${run.seed} · Times under ascent are leg starts on the recorded clock in Maine. The gap is cumulative.</p>
-      <div class="t-scroll"><table><thead><tr><th>Leg</th><th>Ascent</th><th>Ghost</th><th>You</th><th>Gap</th></tr></thead><tbody>${rows}</tbody></table></div>
+    popup('Route & splits', `<svg class="t-trace" viewBox="0 0 600 ${height}" role="img" aria-label="GPS route · leg ${index+1} highlighted · north to the right">
+      <text x="525" y="35" fill="#c3dcd6" font-size="17">N →</text>
+      <g fill="none" stroke-linejoin="round">
+        <path d="${path(0,points.length-1)}" stroke="#628888" stroke-width="2"/>
+        <path d="${path(leg.a,leg.b)}" stroke="#ffc557" stroke-width="5"/>
+      </g>
+      <circle cx="${x(start)}" cy="${y(start)}" r="7" fill="#fff4d9"/>
+    </svg>
+      <p>Leg ${index+1} in gold · Deal ${run.seed} · Maine start times under ascent. Gap is cumulative.</p>
+      <div class="t-scroll" tabindex="0"><table><thead><tr><th>Leg</th><th>Ascent</th><th>Ghost</th><th>You</th><th>Gap</th></tr></thead><tbody>${rows}</tbody></table></div>
       <button class="t-link" data-do="dashboard">${icon('map')}Open the race dashboard</button>`);
-    dialog.querySelector('.t-now')?.scrollIntoView({block:'center'});
+    const table = dialog.querySelector('.t-scroll');
+    table.scrollTop = dialog.querySelector('.t-now').offsetTop - table.clientHeight/2;
   }
 
   function packList() {
+    const gear = kit(run);
+    const details = id => strip(icon(gear[id].icon)+name(id)+(gear[id].uses?' ×'+run.charges[id]:''),gear[id].text);
     popup('Trail pack',`<p>Deal ${run.seed} · ${run.deck.length} in draw pile · ${run.discard.length} discarded</p>
-      <h3>Gear</h3>${run.gear.map(id=>strip(icon(gear[id].icon)+gear[id].name,gear[id].text)).join('') || '<p>Pick your first piece of gear after leg 4.</p>'}
+      <h3>Active gear${run.prepared?' · Poles ready':''}</h3>${run.gear.map(details).join('') || '<p>No active gear.</p>'}
+      ${trial()?'<h3>Bench</h3>'+run.owned.filter(id=>!run.gear.includes(id)).map(details).join(''):''}
       <h3>In hand</h3>${run.hand.map(id=>strip(cards[id].name,cards[id].hit+' · '+cards[id].minutes+' min'+(cards[id].energy?' · +'+cards[id].energy+' energy':''))).join('')}
       <h3>Still to draw</h3><p>${run.deck.map(id=>cards[id].name).sort().join(' · ') || 'Discard pile shuffles on the next play.'}</p>`);
+  }
+
+  function edit(pin) {
+    if (editing>position() && describe(pin)) pin.from ??= position();
+    if (!describe(pin)) delete pin.from;
+    pins = pinLeg(pins,editing,pin);
+    run = {...run,pins};
+    save();
+    requested = null;
+    audio.play('select');
+    choices();
+  }
+
+  function leaveCamp() {
+    run = candidate();
+    remark = '';
+    requested = null;
+    audio.play('deal');
+    save();
+    board();
   }
 
   function change(what) {
@@ -477,11 +776,17 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     if (what === 'coach') {
       coaching = !coaching;
       setCoach(coaching);
+      requested = null;
+      if (coaching && !spoken && !practice) {
+        remark = coachLine(course,run,saves.best);
+        spoken = !!remark;
+      }
       const button = content.querySelector('[data-do="coach"]');
       button.setAttribute('aria-pressed',String(coaching));
       button.querySelector('small').textContent = coaching ? 'On' : 'Off';
       const tip = content.querySelector('.t-coach');
-      if (tip) tip.hidden = !coaching;
+      tip.textContent = remark;
+      tip.hidden = !coaching || !remark;
       return;
     }
     if (what === 'sound') {
@@ -493,6 +798,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     if (what === 'dashboard') onDashboard();
     if (what === 'help') help();
     if (what === 'book') book();
+    if (what.startsWith('split-')) book(Number(what.slice(6)));
     if (what === 'replay') {
       popup('Race replay', '');
       replayPanel({ dialog, points, metrics, course, run, clock, reduced: reduced.matches });
@@ -500,32 +806,97 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     if (what === 'math') math();
     if (what === 'pack') packList();
     if (what === 'results') board();
+    if (what === 'six') practiceFrom(sixMiles(course),null,true);
+    if (what === 'retry') retry();
+    if (what === 'original') {
+      run = practice.original;
+      practice = null;
+      payoff = '';
+      lastPosition = -1;
+      board();
+    }
+    if (what === 'stretch' && retryIndex!=null) practiceFrom(rewind(course,run,retryIndex),run);
+    if (what === 'ask') {
+      requested = askCoach(course,run,steps,hintLevel++);
+      if (mode==='camp' && !planning) camp();
+      else choices();
+    }
+    if (what === 'hint-kick') {
+      planning = true;
+      editing = requested.kick;
+      edit({...selected(),kick:true});
+    }
     if (what === 'play') resume();
-    if (what === 'rematch') start(run.seed);
-    if (what === 'fresh' || what === 'daily') {
-      if (pending() && what === 'daily' && run.seed === dailySeed()) return resume();
-      if (pending() && position()) {
+    if (what === 'rematch') start(run.seed,run.rules);
+    const launch = type => start(type==='daily'?dailySeed():fresh(),type==='trial'?'trial':'classic');
+    if (['trial','fresh','daily'].includes(what)) {
+      if (pending() && what === 'daily' && !trial() && run.seed === dailySeed()) return resume();
+      if (pending() && (position() || Object.keys(pins).length)) {
         popup('Replace your run?',`<p>You’ve played ${position()} legs. Starting over replaces this run on this device. Your best time stays.</p>
           <div class="t-row"><button class="t-outline" data-do="close">Keep run</button>
           <button class="t-primary" data-do="confirm-${what}">Start over</button></div>`);
-      } else start(what==='daily' ? dailySeed() : fresh());
+      } else launch(what);
     }
-    if (what.startsWith('confirm-')) start(what==='confirm-daily'?dailySeed():fresh());
+    if (what.startsWith('confirm-')) launch(what.slice(8));
     if (what.startsWith('take-')) {
-      run = equip(run,what.slice(5),document.getElementById('t-bet').checked);
-      audio.play('deal');
-      save();
-      board();
+      const id = what.slice(5);
+      if (active.includes(campPick)) active = active.map(g=>g===campPick?id:g);
+      campPick = id;
+      if (trial()) camp();
+      else leaveCamp();
     }
+    if (what.startsWith('load-')) {
+      const id = what.slice(5);
+      active = active.includes(id) ? active.filter(g=>g!==id) : [...active,id];
+      camp();
+    }
+    if (what==='leave') leaveCamp();
     if (what==='run') resolve();
-    if (/^(pace|card)\d$/.test(what) || what==='kick') {
-      if (what.startsWith('pace')) action.p = Number(what[4]);
-      if (what.startsWith('card')) action.slot = Number(what[4]);
-      if (what==='kick' && run.sparks===FULL) action.kick = !action.kick;
-      audio.play('select');
-      choices(true);
+    if (what.startsWith('hill-') || what==='back-plan') {
+      if (mode==='camp' && what==='back-plan') {
+        planning = false;
+        return camp();
+      }
+      editing = what==='back-plan'?position():Number(what.slice(5));
+      planning = true;
+      if (mode==='camp') {
+        content.querySelector('.t-board').hidden = false;
+        content.querySelector('.t-camp-pick').hidden = true;
+      }
+      choices();
+    }
+    if (what==='clear') edit({});
+    if (what==='release') {
+      const {id,...rest} = selected();
+      edit(rest);
+    }
+    if (/^(pace|card)\d$/.test(what) || what==='kick' || what.startsWith('use-')) {
+      const pin = {...selected()};
+      if (what.startsWith('pace')) {
+        const p = Number(what[4]);
+        pin.p = p;
+      }
+      if (what.startsWith('card')) {
+        const id = run.hand[Number(what[4])];
+        pin.id = id;
+      }
+      if (what==='kick' && (planning || run.sparks===FULL || pin.kick)) pin.kick = !pin.kick;
+      if (what.startsWith('use-')) {
+        const id = what.slice(4);
+        pin.use = pin.use?.includes(id) ? pin.use.filter(k=>k!==id) : [...pin.use || [],id];
+      }
+      edit(pin);
     }
   }
+  content.addEventListener('change',e=>{
+    if (e.target.id==='t-bet') {
+      accept = e.target.checked;
+      if (trial()) {
+        camp();
+        document.getElementById('t-bet').focus({preventScroll:true});
+      }
+    }
+  });
   // After inspecting a valid forecast, Space should commit the move. Firefox
   // otherwise restores focus to the forecast button and reopens the panel.
   dialog.addEventListener('close', () => {
@@ -539,7 +910,7 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
     else if (e.target === dialog && !dialog.matches(':hover')) dialog.close();
   });
   document.addEventListener('keydown',e=>{
-    if (!visible || mode!=='race' || busy || dialog.open || e.altKey || e.metaKey ||
+    if (!visible || (mode!=='race' && !(mode==='camp' && planning)) || busy || dialog.open || e.altKey || e.metaKey ||
         e.ctrlKey || e.repeat || document.querySelector('.modal.open')) return;
     const command = { a:'pace0', s:'pace1', d:'pace2', 1:'card0', 2:'card1', 3:'card2',
       4:'card3', k:'kick', ' ':'run' }[e.key.toLowerCase()];
@@ -553,9 +924,11 @@ export function createChase({ points, metrics, onDashboard, onAbout }) {
   });
 
   return {
-    show(resumeRace = false) {
+    show(resumeRace = false, six = false) {
       visible=true;
-      if (resumeRace) resume();
+      if (six) practiceFrom(sixMiles(course),null,true);
+      else if (resumeRace && practice) board();
+      else if (resumeRace) resume();
       else home();
     },
 
